@@ -54,7 +54,7 @@ export default function CompanySettings() {
     e.preventDefault();
     setSaving(true);
     try {
-      await api.put("/hr/settings", form);
+      await api.put("/hr/settings", form, { retryOnce: true });
       toast.success("Company information saved.");
     } catch (err) {
       toast.error(await errorMessage(err, "Company information could not be saved."));
@@ -65,7 +65,7 @@ export default function CompanySettings() {
     e.preventDefault();
     setSavingWage(true);
     try {
-      await api.put("/hr/settings/wage-notice", wage);
+      await api.put("/hr/settings/wage-notice", wage, { retryOnce: true });
       toast.success("Wage notice details saved. New and reopened wage notices will use them.");
     } catch (err) {
       toast.error(await errorMessage(err, "Wage notice details could not be saved."));
