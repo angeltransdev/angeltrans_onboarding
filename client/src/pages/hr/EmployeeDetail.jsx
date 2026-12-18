@@ -211,10 +211,20 @@ export default function EmployeeDetail() {
   const handleGeneratePDF = async () => {
     setGenerating(true);
     try {
-      const res = await api.post(`/hr/employees/${id}/generate-pdf`, {}, { timeout: 60000 });
-      toast.success(res.data.message || "PDF generated.");
+      const res = await api.post(`/hr/employees/${id}/generate-pdf`, {}, {
+        responseType: "blob",
+        timeout: 60000,
+      });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(employee?.name || "employee").replace(/[^a-zA-Z0-9]/g, "_")}_Onboarding_Progress.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      toast.error(await errorMessage(err, "PDF generation failed."));
+      toast.error(await errorMessage(err, "Progress PDF generation failed."));
     } finally {
       setGenerating(false);
     }
@@ -249,7 +259,8 @@ export default function EmployeeDetail() {
     </div>
   );
 
-  const progress = sections.length ? Math.round(sections.filter(s=>s.signed).length/sections.length*100) : 0;
+  const completedSectionCount = sections.filter(s => s.signed).length;
+  const progress = sections.length ? Math.round(completedSectionCount / sections.length * 100) : 0;
 
   const sectionBadge = (s) => s.signed
     ? <span className="badge-completed"><span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>Signed</span>
@@ -310,12 +321,13 @@ export default function EmployeeDetail() {
                 <span className="material-symbols-outlined text-xl">send</span>
                 {resending ? "Sending..." : "Resend Link"}
               </button>
-              <button onClick={handleGeneratePDF} disabled={generating}
+              <button onClick={handleGeneratePDF} disabled={generating || completedSectionCount === 0}
+                title={completedSectionCount === 0 ? "Complete at least one section to download a progress PDF." : undefined}
                 className="btn-secondary flex items-center gap-2 text-sm">
                 {generating
                   ? <span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
                   : <span className="material-symbols-outlined text-xl">picture_as_pdf</span>}
-                {generating ? "Generating..." : "Generate PDF"}
+                {generating ? "Preparing..." : completedSectionCount === 0 ? "Complete a Section First" : "Download Progress PDF"}
               </button>
               <button onClick={handleDownload} disabled={downloading}
                 className="btn-primary flex items-center gap-2 text-sm">
