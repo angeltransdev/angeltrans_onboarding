@@ -82,7 +82,7 @@ export default function EmergencyContact() {
           setSubmitted(r.data.submitted || false);
         }
       })
-      .catch(() => {})
+      .catch(() => setError("We couldn't load your saved information. Please refresh the page before making changes."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -105,8 +105,8 @@ export default function EmergencyContact() {
     if (!form.primaryName || !form.primaryRelationship || !form.primaryPhone) {
       setError("Primary contact name, relationship, and phone number are required."); return;
     }
-    if (!form.employeeSignature || !form.signatureDate) {
-      setError("Please provide your signature and date."); return;
+    if (!form.employeeSignature?.trim()) {
+      setError("Please type your full name to sign."); return;
     }
     setSubmitting(true);
     try {
@@ -340,10 +340,11 @@ export default function EmergencyContact() {
                 </p>
               </div>
               <div>
-                <label className="block text-label-lg text-on-surface mb-1.5">Date *</label>
-                <input type="date" className="input-field"
-                  value={form.signatureDate}
-                  onChange={e => set("signatureDate", e.target.value)} />
+                <p className="block text-label-lg text-on-surface mb-1.5">Date</p>
+                <p className="input-field bg-surface-container-low text-secondary">
+                  {new Date().toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "long", day: "numeric", year: "numeric" })}
+                </p>
+                <p className="text-label-sm text-secondary mt-1">Recorded automatically when you submit.</p>
               </div>
             </div>
           </Section>

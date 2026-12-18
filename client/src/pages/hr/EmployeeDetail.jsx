@@ -1,7 +1,94 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { HRSidebar } from "../../components/layout/HRSidebar";
+import { useToast, errorMessage } from "../../components/ui/Toast";
+import { ErrorState, EmptyState, Spinner } from "../../components/ui/States";
 import api from "../../services/api";
+
+const STATUS_BADGE = {
+  Active: "badge-completed",
+  Onboarding: "badge-progress",
+  "Termination Pending": "badge-progress",
+  Terminated: "badge-terminated",
+};
+
+const fmtDate = (d) =>
+  d ? new Date(d).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" }) : "";
+
+function Field({ label, value }) {
+  return (
+    <div>
+      <p className="text-label-md text-secondary mb-1">{label}</p>
+      <p className="text-body-md font-semibold text-on-surface break-words">{value || "—"}</p>
+    </div>
+  );
+}
+
+function EmergencyContactPanel({ employeeId }) {
+  const [data, setData] = useState(undefined);
+  const [error, setError] = useState("");
+  const load = useCallback(() => {
+    setData(undefined); setError("");
+    api.get(`/hr/employees/${employeeId}/emergency-contact`)
+      .then(r => setData(r.data))
+      .catch(async err => { setError(await errorMessage(err, "Emergency contacts could not be loaded.")); setData(null); });
+  }, [employeeId]);
+  useEffect(() => { load(); }, [load]);
+
+  if (data === undefined) return <div className="card"><Spinner /></div>;
+  if (error) return <div className="card"><ErrorState message={error} onRetry={load} /></div>;
+  if (!data) return (
+    <div className="card">
+      <EmptyState icon="emergency" title="No emergency contact on file"
+        message="This employee has not filled in the emergency contact form yet." />
+    </div>
+  );
+
+  const contact = (title, c) => (
+    <div className="p-4 rounded-xl bg-surface-container-low">
+      <h3 className="font-headline font-semibold text-label-lg text-on-surface mb-3">{title}</h3>
+      {c?.name ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <Field label="Name" value={c.name} />
+          {c.relationship !== undefined && <Field label="Relationship" value={c.relationship} />}
+          <Field label="Phone" value={c.phone && <a className="text-primary hover:underline" href={`tel:${c.phone}`}>{c.phone}</a>} />
+          {c.altPhone !== undefined && <Field label="Alternate phone" value={c.altPhone} />}
+          <div className="sm:col-span-2"><Field label="Address" value={c.address} /></div>
+        </div>
+      ) : <p className="text-body-md text-secondary">Not provided</p>}
+    </div>
+  );
+
+  return (
+    <div className="card space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {data.submitted
+          ? <span className="badge-completed"><span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>Submitted</span>
+          : <span className="badge-progress">Draft, not submitted</span>}
+        <p className="text-label-md text-secondary">
+          {data.signatureDate ? `Signed ${fmtDate(data.signatureDate)}` : ""}{data.updatedAt ? ` · Updated ${new Date(data.updatedAt).toLocaleDateString()}` : ""}
+        </p>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Field label="Employee phone" value={data.employee.phone} />
+        <Field label="Employee address" value={data.employee.address} />
+      </div>
+      {contact("Primary emergency contact", data.primary)}
+      {contact("Secondary emergency contact", data.secondary)}
+      {contact("Physician", data.physician)}
+      <div className="p-4 rounded-xl border border-outline-variant">
+        <div className="flex items-center gap-2 mb-2">
+          <span className="material-symbols-outlined text-secondary text-xl" aria-hidden="true">lock</span>
+          <h3 className="font-headline font-semibold text-label-lg text-on-surface">Medical information (confidential)</h3>
+        </div>
+        <p className="text-body-md text-on-surface">
+          {data.medical.hasRestrictions ? (data.medical.detail || "Yes, no details given") : "No emergency procedures or medication restrictions reported."}
+        </p>
+        <p className="text-label-sm text-secondary mt-2">Use only in an emergency. Each time this tab is opened, it is recorded in the activity log.</p>
+      </div>
+    </div>
+  );
+}
 
 export default function EmployeeDetail() {
   const { id } = useParams();
@@ -20,35 +107,53 @@ export default function EmployeeDetail() {
   const [detailsError, setDetailsError] = useState("");
   const [previewSection, setPreviewSection] = useState(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [reopenTarget, setReopenTarget] = useState(null); // section being reopened
+  const [reopenReason, setReopenReason] = useState("");
+  const [reopening, setReopening] = useState(false);
+  const toast = useToast();
+
+  const refreshSections = useCallback(async () => {
+    const secRes = await api.get(`/hr/employees/${id}/sections`);
+    setSections(secRes.data);
+  }, [id]);
+
+  const fetchAll = useCallback(async () => {
+    setLoading(true); setLoadError("");
+    try {
+      const [empRes, secRes] = await Promise.all([
+        api.get(`/hr/employees/${id}`),
+        api.get(`/hr/employees/${id}/sections`)
+      ]);
+      setEmployee(empRes.data);
+      setSections(secRes.data);
+    } catch (err) {
+      setLoadError(await errorMessage(err, "This employee could not be loaded."));
+    } finally { setLoading(false); }
+  }, [id]);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const fetchAll = async () => {
-      try {
-        const [empRes, secRes] = await Promise.all([
-          api.get(`/hr/employees/${id}`),
-          api.get(`/hr/employees/${id}/sections`)
-        ]);
-        if (!cancelled) {
-          setEmployee(empRes.data);
-          setSections(secRes.data);
-        }
-      } catch(e) { console.error(e); }
-      finally { if (!cancelled) setLoading(false); }
-    };
-
-    const pollSections = async () => {
-      try {
-        const secRes = await api.get(`/hr/employees/${id}/sections`);
-        if (!cancelled) setSections(secRes.data);
-      } catch(e) {}
-    };
-
     fetchAll();
-    const interval = setInterval(pollSections, 5000);
-    return () => { cancelled = true; clearInterval(interval); };
-  }, [id]);
+    // Light polling so progress updates while the employee is signing; paused when the tab is hidden.
+    const interval = setInterval(() => {
+      if (!document.hidden) refreshSections().catch(() => {});
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [fetchAll, refreshSections]);
+
+  const handleReopen = async () => {
+    if (!reopenReason.trim()) return;
+    setReopening(true);
+    try {
+      const res = await api.post(`/hr/employees/${id}/sections/${reopenTarget.id}/reopen`, { reason: reopenReason.trim() });
+      toast.success(res.data.message || "Section reopened.");
+      setReopenTarget(null); setReopenReason("");
+      setActivity(null);
+      await refreshSections();
+    } catch (err) {
+      toast.error(await errorMessage(err, "The section could not be reopened."));
+    } finally { setReopening(false); }
+  };
 
   useEffect(() => {
     if (tab !== "log" || activity !== null) return;
@@ -67,8 +172,9 @@ export default function EmployeeDetail() {
     try {
       const res = await api.get(`/hr/sections/${sectionId}/preview?employeeId=${id}`);
       setPreviewSection(res.data);
-    } catch {
+    } catch (err) {
       setPreviewSection(null);
+      toast.error(await errorMessage(err, "The section preview could not be loaded."));
     } finally {
       setPreviewLoading(false);
     }
@@ -83,6 +189,8 @@ export default function EmployeeDetail() {
       const empRes = await api.get(`/hr/employees/${id}`);
       setEmployee(empRes.data);
       setDetailsForm(null);
+      await refreshSections().catch(() => {});
+      toast.success("Employment details saved.");
     } catch (err) {
       setDetailsError(err.response?.data?.message || "Failed to save. Please try again.");
     } finally {
@@ -92,29 +200,21 @@ export default function EmployeeDetail() {
 
   const handleResend = async () => {
     setResending(true);
-    try { await api.post(`/hr/employees/${id}/resend`); alert("Link resent successfully!"); }
-    catch(e) { alert("Failed to resend link."); }
-    finally { setResending(false); }
-  };
-
-  const readBlobError = async (err) => {
-    if (err.response?.data instanceof Blob) {
-      try {
-        const text = await err.response.data.text();
-        return JSON.parse(text).message;
-      } catch {}
-    }
-    return err.response?.data?.message || null;
+    try {
+      await api.post(`/hr/employees/${id}/resend`);
+      toast.success(`A new sign-in link was sent to ${employee?.email}.`);
+    } catch (err) {
+      toast.error(await errorMessage(err, "The link could not be resent."));
+    } finally { setResending(false); }
   };
 
   const handleGeneratePDF = async () => {
     setGenerating(true);
     try {
-      const res = await api.post(`/hr/employees/${id}/generate-pdf`);
-      alert(res.data.message || "PDF generated successfully.");
+      const res = await api.post(`/hr/employees/${id}/generate-pdf`, {}, { timeout: 60000 });
+      toast.success(res.data.message || "PDF generated.");
     } catch (err) {
-      const msg = err.response?.data?.message || "PDF generation failed.";
-      alert(msg);
+      toast.error(await errorMessage(err, "PDF generation failed."));
     } finally {
       setGenerating(false);
     }
@@ -123,7 +223,7 @@ export default function EmployeeDetail() {
   const handleDownload = async () => {
     setDownloading(true);
     try {
-      const res = await api.get(`/hr/employees/${id}/download`, { responseType: "blob" });
+      const res = await api.get(`/hr/employees/${id}/download`, { responseType: "blob", timeout: 30000 });
       const url = URL.createObjectURL(res.data); // res.data is already a Blob
       const a    = document.createElement("a");
       a.href     = url;
@@ -133,22 +233,44 @@ export default function EmployeeDetail() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
     } catch (err) {
-      const msg = await readBlobError(err) || "PDF not ready. Click 'Generate PDF' first.";
-      alert(msg);
+      toast.error(await errorMessage(err, "The PDF is not ready. Click Generate PDF first."));
     } finally {
       setDownloading(false);
     }
   };
 
-  if (loading) return (
+  if (loading || loadError) return (
     <div className="flex min-h-screen bg-surface"><HRSidebar />
-      <main className="lg:ml-64 flex-1 flex items-center justify-center mt-14 lg:mt-0">
-        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+      <main className="lg:ml-64 flex-1 flex items-center justify-center mt-14 lg:mt-0 p-4">
+        {loading
+          ? <Spinner />
+          : <div className="card w-full max-w-lg"><ErrorState message={loadError} onRetry={fetchAll} /></div>}
       </main>
     </div>
   );
 
   const progress = sections.length ? Math.round(sections.filter(s=>s.signed).length/sections.length*100) : 0;
+
+  const sectionBadge = (s) => s.signed
+    ? <span className="badge-completed"><span className="material-symbols-outlined text-base" aria-hidden="true">check_circle</span>Signed</span>
+    : s.status === "In Progress"
+      ? <span className="badge-progress">In Progress</span>
+      : <span className="badge-notstarted">Not Started</span>;
+
+  const sectionActions = (s) => (
+    <div className="flex items-center gap-1 flex-shrink-0">
+      <button onClick={() => handlePreviewSection(s.id)} aria-label={`Preview ${s.title}`} title="Preview"
+        className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-container transition-colors">
+        <span className="material-symbols-outlined text-xl" aria-hidden="true">visibility</span>
+      </button>
+      {s.signed && (
+        <button onClick={() => { setReopenTarget(s); setReopenReason(""); }} aria-label={`Reopen ${s.title}`} title="Reopen for re-signing"
+          className="p-1.5 rounded-lg text-secondary hover:text-primary hover:bg-surface-container transition-colors">
+          <span className="material-symbols-outlined text-xl" aria-hidden="true">lock_open</span>
+        </button>
+      )}
+    </div>
+  );
 
   return (
     <div className="flex min-h-screen bg-surface">
@@ -169,7 +291,7 @@ export default function EmployeeDetail() {
             <div className="flex-1">
               <div className="flex flex-wrap items-center gap-3 mb-1">
                 <h1 className="font-headline font-bold text-headline-md text-on-surface">{employee?.name}</h1>
-                <span className={`${employee?.status === "Active" ? "badge-completed" : employee?.status === "Onboarding" ? "badge-progress" : "badge-terminated"}`}>
+                <span className={STATUS_BADGE[employee?.status] || "badge-notstarted"}>
                   {employee?.status}
                 </span>
               </div>
@@ -208,7 +330,7 @@ export default function EmployeeDetail() {
 
         {/* Tabs */}
         <div className="flex border-b border-outline-variant mb-6 overflow-x-auto">
-          {[["progress","Section Progress"],["info","Employee Info"],["log","Activity Log"]].map(([k,l]) => (
+          {[["progress","Section Progress"],["info","Employee Info"],["emergency","Emergency Contacts"],["log","Activity Log"]].map(([k,l]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-4 sm:px-6 py-3 text-label-lg font-semibold border-b-2 -mb-px transition-colors whitespace-nowrap ${
                 tab===k ? "border-primary text-primary" : "border-transparent text-secondary hover:text-on-surface"
@@ -225,16 +347,11 @@ export default function EmployeeDetail() {
                   <div className="flex-1 min-w-0">
                     <p className="text-body-md font-medium text-on-surface leading-snug">{i+1}. {s.title}</p>
                     <div className="mt-1.5 flex items-center gap-2 flex-wrap">
-                      {s.signed
-                        ? <span className="badge-completed"><span className="material-symbols-outlined text-base">check_circle</span>Signed</span>
-                        : <span className="badge-notstarted">Not Signed</span>}
-                      {s.dateSigned && <span className="text-label-sm text-secondary">{s.dateSigned}</span>}
+                      {sectionBadge(s)}
+                      {s.dateSigned && <span className="text-label-sm text-secondary">{fmtDate(s.dateSigned)}</span>}
                     </div>
                   </div>
-                  <button onClick={() => handlePreviewSection(s.id)}
-                    className="text-secondary hover:text-primary transition-colors flex-shrink-0">
-                    <span className="material-symbols-outlined text-xl">visibility</span>
-                  </button>
+                  {sectionActions(s)}
                 </div>
               ))}
             </div>
@@ -243,7 +360,7 @@ export default function EmployeeDetail() {
               <table className="w-full">
                 <thead className="bg-surface-container-low">
                   <tr>
-                    {["#","Section","Status","Signed/Initialed","Date Signed",""].map(h => (
+                    {["#","Section","Status","Date Signed",""].map(h => (
                       <th key={h} className="text-left px-6 py-3 text-label-md text-secondary font-semibold">{h}</th>
                     ))}
                   </tr>
@@ -253,23 +370,9 @@ export default function EmployeeDetail() {
                     <tr key={s.id} className="hover:bg-surface-container-low transition-colors">
                       <td className="px-6 py-4 text-label-md text-secondary font-semibold">{i+1}</td>
                       <td className="px-6 py-4 text-body-md text-on-surface">{s.title}</td>
-                      <td className="px-6 py-4">
-                        {s.signed
-                          ? <span className="badge-completed">Completed</span>
-                          : <span className="badge-notstarted">Not Started</span>}
-                      </td>
-                      <td className="px-6 py-4">
-                        {s.signed
-                          ? <span className="material-symbols-outlined text-success text-xl">check_circle</span>
-                          : <span className="text-secondary">—</span>}
-                      </td>
-                      <td className="px-6 py-4 text-body-md text-secondary">{s.dateSigned || "—"}</td>
-                      <td className="px-6 py-4">
-                        <button onClick={() => handlePreviewSection(s.id)}
-                          className="text-secondary hover:text-primary transition-colors">
-                          <span className="material-symbols-outlined text-xl">visibility</span>
-                        </button>
-                      </td>
+                      <td className="px-6 py-4">{sectionBadge(s)}</td>
+                      <td className="px-6 py-4 text-body-md text-secondary whitespace-nowrap">{fmtDate(s.dateSigned) || "—"}</td>
+                      <td className="px-6 py-4">{sectionActions(s)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -566,6 +669,9 @@ export default function EmployeeDetail() {
                         handbook_acknowledged: "menu_book",
                         link_resent: "send",
                         employee_created: "person_add",
+                        section_reopened: "lock_open",
+                        emergency_contact_submitted: "emergency",
+                        emergency_contact_viewed: "visibility",
                       }[a.eventType] || "history"}
                     </span>
                     <div className="flex-1">
@@ -586,6 +692,35 @@ export default function EmployeeDetail() {
             )}
           </div>
         )}
+        {tab === "emergency" && <EmergencyContactPanel employeeId={id} />}
+
+        {/* Reopen section modal */}
+        {reopenTarget && (
+          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="reopen-title"
+            onKeyDown={e => { if (e.key === "Escape") setReopenTarget(null); }}>
+            <div className="bg-white rounded-2xl shadow-card-lg w-full max-w-md p-6">
+              <div className="flex items-center gap-3 mb-3">
+                <span className="material-symbols-outlined text-primary text-2xl" aria-hidden="true">lock_open</span>
+                <h3 id="reopen-title" className="font-headline font-bold text-headline-sm text-on-surface">Reopen section?</h3>
+              </div>
+              <p className="text-body-md text-on-surface mb-1"><strong>{reopenTarget.title}</strong></p>
+              <p className="text-body-md text-secondary mb-4">
+                {employee?.name} will need to sign this section again. Their earlier signature and date are kept in the activity log.
+              </p>
+              <label htmlFor="reopen-reason" className="block text-label-lg text-on-surface mb-1.5">Reason *</label>
+              <textarea id="reopen-reason" rows={3} autoFocus className="input-field resize-none"
+                placeholder="e.g. Pay rate changed, wage notice needs a new signature"
+                value={reopenReason} onChange={e => setReopenReason(e.target.value)} />
+              <div className="flex gap-3 mt-5">
+                <button onClick={() => setReopenTarget(null)} className="btn-secondary flex-1">Cancel</button>
+                <button onClick={handleReopen} disabled={reopening || !reopenReason.trim()} className="btn-primary flex-1">
+                  {reopening ? "Reopening..." : "Reopen Section"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Section preview modal */}
         {previewSection && (
           <div className="fixed inset-0 bg-black/50 z-50 flex items-start justify-center p-4 overflow-y-auto"

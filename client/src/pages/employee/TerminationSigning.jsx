@@ -1,93 +1,132 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { EmployeeNav } from "../../components/layout/EmployeeNav";
+import { useAuth } from "../../context/AuthContext";
+import { errorMessage } from "../../components/ui/Toast";
+import { Spinner, ErrorState, EmptyState } from "../../components/ui/States";
 import api from "../../services/api";
+
+const todayPacific = () =>
+  new Date().toLocaleDateString("en-US", { timeZone: "America/Los_Angeles", month: "long", day: "numeric", year: "numeric" });
 
 export default function TerminationSigning() {
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [sections, setSections] = useState([]);
   const [currentIdx, setCurrentIdx] = useState(0);
-  const [fields, setFields] = useState({});
+  const [signature, setSignature] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [formError, setFormError] = useState("");
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true); setLoadError("");
     api.get("/employee/termination-packet")
-      .then(r => setSections(r.data)).catch(()=>{}).finally(()=>setLoading(false));
-  }, []);
+      .then(r => {
+        setSections(r.data);
+        // Resume at the first section that has not been signed yet.
+        const firstOpen = r.data.findIndex(s => !s.signature);
+        if (firstOpen === -1 && r.data.length) navigate("/termination/complete", { replace: true });
+        setCurrentIdx(Math.max(firstOpen, 0));
+      })
+      .catch(async err => setLoadError(await errorMessage(err, "Your separation documents could not be loaded.")))
+      .finally(() => setLoading(false));
+  }, [navigate]);
 
+  useEffect(() => { load(); }, [load]);
+
+  const total = sections.length;
   const current = sections[currentIdx];
-  const isLast = currentIdx === sections.length - 1;
+  const isLast = currentIdx === total - 1;
 
   const handleSign = async () => {
-    if (!fields.signature || !fields.date) { alert("Please sign and enter the date."); return; }
+    setFormError("");
+    if (!signature.trim()) { setFormError("Please type your full name to sign."); return; }
     setSubmitting(true);
     try {
-      await api.post(`/employee/termination-packet/${current.id}/sign`, fields);
+      await api.post(`/employee/termination-packet/${current.id}/sign`, {
+        signature: signature.trim(),
+        printedName: user?.name || "",
+      });
       if (isLast) navigate("/termination/complete");
-      else { setCurrentIdx(i => i+1); setFields({}); }
-    } catch { alert("Failed to save signature. Please try again."); }
-    finally { setSubmitting(false); }
+      else { setCurrentIdx(i => i + 1); setSignature(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
+    } catch (err) {
+      setFormError(await errorMessage(err, "Your signature could not be saved. Please try again."));
+    } finally { setSubmitting(false); }
   };
-
-  if (loading) return (
-    <div className="min-h-screen bg-surface"><EmployeeNav />
-      <div className="flex justify-center py-32"><div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" /></div>
-    </div>
-  );
 
   return (
     <div className="min-h-screen bg-surface"><EmployeeNav />
-      <div className="max-w-5xl mx-auto px-6 py-8">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="font-headline font-bold text-headline-md text-on-surface">Termination Packet</h1>
-          <span className="text-label-md text-secondary bg-surface-container px-3 py-1.5 rounded-lg">
-            Section {currentIdx+1} of {sections.length}
-          </span>
-        </div>
-        <div className="w-full h-2 bg-surface-container rounded-full mb-8 overflow-hidden">
-          <div className="h-full bg-primary rounded-full transition-all"
-            style={{width:`${((currentIdx+1)/sections.length)*100}%`}} />
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <h1 className="font-headline font-bold text-headline-md text-on-surface">Separation Documents</h1>
+          {total > 0 && (
+            <span className="text-label-md text-secondary bg-surface-container px-3 py-1.5 rounded-lg whitespace-nowrap">
+              Section {currentIdx + 1} of {total}
+            </span>
+          )}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {loading ? (
+          <div className="card"><Spinner className="py-24" /></div>
+        ) : loadError ? (
+          <div className="card"><ErrorState message={loadError} onRetry={load} /></div>
+        ) : total === 0 ? (
           <div className="card">
-            <h2 className="font-headline font-bold text-headline-sm text-on-surface mb-4">{current?.title}</h2>
-            <div className="text-body-md text-on-surface leading-relaxed max-h-[60vh] overflow-y-auto space-y-3">
-              {current?.content?.split('\n').map((p, i) => p.trim() ? <p key={i}>{p}</p> : null)}
-            </div>
+            <EmptyState icon="task" title="No documents to sign"
+              message="There are no separation documents waiting for you. If you expected some, please contact HR." />
           </div>
-          <div className="card">
-            <h3 className="font-headline font-semibold text-headline-sm text-on-surface mb-4">Your Acknowledgement</h3>
-            <div className="mb-4">
-              <label className="block text-label-lg text-on-surface mb-1.5">Full Name *</label>
-              <input placeholder="Type your full name" className="input-field"
-                value={fields.printedName || ""} onChange={e => setFields(p=>({...p,printedName:e.target.value}))} />
+        ) : (
+          <>
+            <div className="w-full h-2 bg-surface-container rounded-full mb-8 overflow-hidden" role="progressbar"
+              aria-valuemin={0} aria-valuemax={total} aria-valuenow={currentIdx}>
+              <div className="h-full bg-primary rounded-full transition-all" style={{ width: `${(currentIdx / total) * 100}%` }} />
             </div>
-            <div className="mb-4">
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="text-label-lg text-on-surface">Signature *</label>
-                <button onClick={() => setFields(p=>({...p,signature:""}))} className="text-label-md text-primary hover:underline">Clear</button>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="card">
+                <h2 className="font-headline font-bold text-headline-sm text-on-surface mb-4">{current.title}</h2>
+                <div className="text-body-md text-on-surface leading-relaxed max-h-[60vh] overflow-y-auto space-y-3">
+                  {current.content?.split("\n").map((p, i) => p.trim() ? <p key={i} className="whitespace-pre-wrap">{p}</p> : null)}
+                </div>
               </div>
-              <input placeholder="Type your name as signature"
-                className="input-field font-headline italic text-xl" style={{fontFamily:"Georgia, serif"}}
-                value={fields.signature || ""} onChange={e => setFields(p=>({...p,signature:e.target.value}))} />
+              <div className="card self-start">
+                <h3 className="font-headline font-semibold text-headline-sm text-on-surface mb-4">Your Acknowledgement</h3>
+                <div className="mb-4">
+                  <p className="block text-label-lg text-on-surface mb-1.5">Full Name on File</p>
+                  <p className="input-field bg-surface-container-low text-secondary">{user?.name}</p>
+                </div>
+                <div className="mb-4">
+                  <label htmlFor="term-signature" className="block text-label-lg text-on-surface mb-1.5">Signature *</label>
+                  <input id="term-signature" placeholder="Type your full name"
+                    className="input-field italic text-xl" style={{ fontFamily: "Georgia, serif" }}
+                    value={signature} onChange={e => setSignature(e.target.value)} />
+                  <p className="text-label-sm text-secondary mt-1">
+                    By typing your name, you agree this is your legal electronic signature.
+                  </p>
+                </div>
+                <div className="mb-6">
+                  <p className="block text-label-lg text-on-surface mb-1.5">Date</p>
+                  <p className="input-field bg-surface-container-low text-secondary">{todayPacific()}</p>
+                  <p className="text-label-sm text-secondary mt-1">Recorded automatically when you sign.</p>
+                </div>
+                {formError && (
+                  <div className="mb-4 p-3 bg-error-container rounded-lg flex items-start gap-2" role="alert">
+                    <span className="material-symbols-outlined text-error text-xl" aria-hidden="true">error</span>
+                    <p className="text-error text-body-md">{formError}</p>
+                  </div>
+                )}
+                <button onClick={handleSign} disabled={submitting} className="btn-primary w-full flex items-center justify-center gap-2">
+                  {submitting
+                    ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    : <span className="material-symbols-outlined text-xl" aria-hidden="true">draw</span>}
+                  {submitting ? "Signing..." : isLast ? "Sign & Complete" : "Sign & Continue"}
+                </button>
+              </div>
             </div>
-            <div className="mb-6">
-              <label className="block text-label-lg text-on-surface mb-1.5">Date *</label>
-              <input type="date" className="input-field"
-                value={fields.date || new Date().toISOString().split('T')[0]}
-                onChange={e => setFields(p=>({...p,date:e.target.value}))} />
-            </div>
-            <div className="flex gap-3">
-              <button onClick={() => setFields({})} className="btn-secondary flex-1">Save Progress</button>
-              <button onClick={handleSign} disabled={submitting} className="btn-primary flex-1 flex items-center justify-center gap-2">
-                <span className="material-symbols-outlined text-xl">draw</span>
-                {submitting ? "Submitting..." : isLast ? "Sign & Complete" : "Sign & Continue"}
-              </button>
-            </div>
-          </div>
-        </div>
+          </>
+        )}
       </div>
     </div>
   );

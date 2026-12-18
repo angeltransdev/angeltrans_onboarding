@@ -1,18 +1,44 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { HRSidebar } from "../../components/layout/HRSidebar";
+import { useToast, useRouteSuccessToast, errorMessage } from "../../components/ui/Toast";
+import { ErrorState } from "../../components/ui/States";
 import api from "../../services/api";
 
 export default function TerminatedEmployees() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [employees, setEmployees] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [downloadingId, setDownloadingId] = useState(null);
+  useRouteSuccessToast();
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true); setLoadError("");
     api.get("/hr/employees?status=Terminated,Termination Pending")
-      .then(r => setEmployees(r.data)).catch(()=>{}).finally(()=>setLoading(false));
+      .then(r => setEmployees(r.data))
+      .catch(async err => setLoadError(await errorMessage(err, "Terminated employees could not be loaded.")))
+      .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const handleDownload = async (emp) => {
+    setDownloadingId(emp.id);
+    try {
+      const res = await api.get(`/hr/employees/${emp.id}/termination/download`, { responseType: "blob", timeout: 30000 });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${emp.name.replace(/[^a-zA-Z0-9]/g, "_")}_Termination_Packet.pdf`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(await errorMessage(err, "The termination packet could not be downloaded."));
+    } finally { setDownloadingId(null); }
+  };
 
   const filtered = employees.filter(e =>
     e.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -47,6 +73,8 @@ export default function TerminatedEmployees() {
             <div className="flex justify-center py-16">
               <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
             </div>
+          ) : loadError ? (
+            <ErrorState message={loadError} onRetry={load} />
           ) : (
             <>
               {/* Mobile card list */}
@@ -110,12 +138,19 @@ export default function TerminatedEmployees() {
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             <button onClick={() => navigate(`/hr/employees/${emp.id}`)}
+                              aria-label={`View ${emp.name}`} title="View employee"
                               className="text-secondary hover:text-primary transition-colors">
-                              <span className="material-symbols-outlined text-xl">visibility</span>
+                              <span className="material-symbols-outlined text-xl" aria-hidden="true">visibility</span>
                             </button>
-                            <button className="text-secondary hover:text-primary transition-colors">
-                              <span className="material-symbols-outlined text-xl">download</span>
-                            </button>
+                            {emp.status === "Terminated" && (
+                              <button onClick={() => handleDownload(emp)} disabled={downloadingId === emp.id}
+                                aria-label={`Download termination packet for ${emp.name}`} title="Download termination packet"
+                                className="text-secondary hover:text-primary transition-colors disabled:opacity-50">
+                                {downloadingId === emp.id
+                                  ? <span className="w-4 h-4 inline-block border-2 border-current border-t-transparent rounded-full animate-spin" />
+                                  : <span className="material-symbols-outlined text-xl" aria-hidden="true">download</span>}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>

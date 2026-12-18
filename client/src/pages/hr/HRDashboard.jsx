@@ -1,6 +1,8 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { HRSidebar } from "../../components/layout/HRSidebar";
+import { useRouteSuccessToast, errorMessage } from "../../components/ui/Toast";
+import { ErrorState } from "../../components/ui/States";
 import api from "../../services/api";
 
 const StatCard = ({ icon, label, value, color, sub }) => (
@@ -9,7 +11,7 @@ const StatCard = ({ icon, label, value, color, sub }) => (
       <span className="material-symbols-outlined text-white text-xl sm:text-2xl">{icon}</span>
     </div>
     <div className="min-w-0">
-      <p className="text-secondary text-label-sm sm:text-body-md truncate">{label}</p>
+      <p className="text-secondary text-label-sm sm:text-body-md leading-tight">{label}</p>
       <p className="font-headline font-bold text-2xl sm:text-3xl text-on-surface mt-0.5">{value}</p>
       {sub && <p className="text-label-sm text-secondary mt-0.5">{sub}</p>}
     </div>
@@ -23,21 +25,24 @@ export default function HRDashboard() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("All Status");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  useRouteSuccessToast();
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [statsRes, empRes] = await Promise.all([
-          api.get("/hr/stats"),
-          api.get("/hr/employees")
-        ]);
-        setStats(statsRes.data);
-        setEmployees(empRes.data);
-      } catch (e) { console.error(e); }
-      finally { setLoading(false); }
-    };
-    fetchData();
+  const fetchData = useCallback(async () => {
+    setLoading(true); setLoadError("");
+    try {
+      const [statsRes, empRes] = await Promise.all([
+        api.get("/hr/stats"),
+        api.get("/hr/employees")
+      ]);
+      setStats(statsRes.data);
+      setEmployees(empRes.data);
+    } catch (err) {
+      setLoadError(await errorMessage(err, "Employee data could not be loaded."));
+    } finally { setLoading(false); }
   }, []);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
 
   const filtered = employees.filter(e => {
     const matchSearch = e.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -106,6 +111,8 @@ export default function HRDashboard() {
             <div className="flex justify-center py-16">
               <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
             </div>
+          ) : loadError ? (
+            <ErrorState message={loadError} onRetry={fetchData} />
           ) : (
             <>
               {/* ── Mobile card list ── */}

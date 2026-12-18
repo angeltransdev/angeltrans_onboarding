@@ -1,7 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { EmployeeNav } from "../../components/layout/EmployeeNav";
 import { useAuth } from "../../context/AuthContext";
+import { errorMessage } from "../../components/ui/Toast";
+import { Spinner, ErrorState } from "../../components/ui/States";
 import api from "../../services/api";
 
 export default function OnboardingDashboard() {
@@ -16,16 +18,21 @@ export default function OnboardingDashboard() {
   const [handbookDownloading, setHandbookDownloading] = useState(false);
   const [showHandbookConfirm, setShowHandbookConfirm] = useState(false);
   const [docError, setDocError] = useState("");
+  const [loadError, setLoadError] = useState("");
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true); setLoadError("");
     Promise.all([
       api.get("/employee/sections"),
       api.get("/employee/emergency-contact").catch(() => ({ data: null })),
     ]).then(([sectionsRes, ecRes]) => {
       setSections(sectionsRes.data);
       setEmergencyContact(ecRes.data);
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch(async err => setLoadError(await errorMessage(err, "Your onboarding progress could not be loaded.")))
+      .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => { load(); }, [load]);
 
   const completed = sections.filter(s => s.status === "Completed").length;
   const progress  = sections.length ? Math.round(completed / sections.length * 100) : 0;
@@ -138,6 +145,12 @@ export default function OnboardingDashboard() {
           </p>
         </div>
 
+        {loading ? (
+          <div className="card"><Spinner className="py-20" /></div>
+        ) : loadError ? (
+          <div className="card"><ErrorState message={loadError} onRetry={load} /></div>
+        ) : (
+        <>
         {/* Progress card */}
         <div className="card mb-6">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
@@ -337,6 +350,8 @@ export default function OnboardingDashboard() {
             </>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

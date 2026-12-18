@@ -33,10 +33,12 @@ export default {
       },
       fontSize: {
         "display-lg": ["32px", { lineHeight: "40px", fontWeight: "700" }],
+        "headline-lg": ["28px", { lineHeight: "36px", fontWeight: "700" }],
         "headline-md": ["24px", { lineHeight: "32px", fontWeight: "600" }],
         "headline-sm": ["20px", { lineHeight: "28px", fontWeight: "600" }],
         "body-lg": ["16px", { lineHeight: "24px", fontWeight: "400" }],
         "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
+        "body-sm": ["13px", { lineHeight: "18px", fontWeight: "400" }],
         "label-lg": ["14px", { lineHeight: "20px", fontWeight: "600" }],
         "label-md": ["12px", { lineHeight: "16px", fontWeight: "600" }],
         "label-sm": ["11px", { lineHeight: "14px", fontWeight: "500" }],

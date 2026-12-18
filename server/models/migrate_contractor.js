@@ -170,14 +170,14 @@ By signing below, I, {{employee_name}}, acknowledge that I have read, understand
       INSERT INTO sections
         (section_number, title, content, has_initials, job_title_filter, employment_classification_filter, display_order)
       VALUES
-        (30, 'Independent Contractor Agreement', $1, FALSE, NULL, '1099', 3)
+        (31, 'Independent Contractor Agreement', $1, FALSE, NULL, '1099', 3)
       ON CONFLICT (section_number) DO UPDATE SET
         title                          = EXCLUDED.title,
         content                        = EXCLUDED.content,
         employment_classification_filter = EXCLUDED.employment_classification_filter,
         display_order                  = EXCLUDED.display_order
     `, [ICA_CONTENT]);
-    console.log('✅ ICA section inserted (section_number=30, display_order=3, filter=1099)');
+    console.log('✅ ICA section inserted (section_number=31, display_order=3, filter=1099)');
 
     process.exit(0);
   } catch (err) {

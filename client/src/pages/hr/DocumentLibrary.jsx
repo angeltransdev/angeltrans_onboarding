@@ -1,30 +1,62 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { HRSidebar } from "../../components/layout/HRSidebar";
+import { useToast, errorMessage } from "../../components/ui/Toast";
+import { ErrorState } from "../../components/ui/States";
 import api from "../../services/api";
 
 export default function DocumentLibrary() {
+  const toast = useToast();
   const [tab, setTab] = useState("all");
   const [docs, setDocs] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [busyId, setBusyId] = useState(null);
   const [templateDownloading, setTemplateDownloading] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true); setLoadError("");
     api.get(`/hr/documents?type=${tab}`)
-      .then(r => setDocs(r.data)).catch(()=>{}).finally(()=>setLoading(false));
+      .then(r => setDocs(r.data))
+      .catch(async err => setLoadError(await errorMessage(err, "Documents could not be loaded.")))
+      .finally(() => setLoading(false));
   }, [tab]);
+
+  useEffect(() => { load(); }, [load]);
 
   const filtered = docs.filter(d =>
     d.employeeName.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleDownload = async (doc) => {
+  const fetchPdf = async (doc) => {
+    const res = await api.get(`/hr/documents/${doc.id}/download`, { responseType: "blob", timeout: 30000 });
+    return URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+  };
+
+  const handleView = async (doc) => {
+    // Open the tab right away so pop-up blockers allow it, then load the PDF into it.
+    const win = window.open("", "_blank");
+    setBusyId(doc.id);
     try {
-      const res = await api.get(`/hr/documents/${doc.id}/download`, { responseType:"blob" });
-      const url = URL.createObjectURL(res.data);
+      const url = await fetchPdf(doc);
+      if (win) win.location.href = url; else window.location.href = url;
+    } catch (err) {
+      if (win) win.close();
+      toast.error(await errorMessage(err, "The document could not be opened."));
+    } finally { setBusyId(null); }
+  };
+
+  const handleDownload = async (doc) => {
+    setBusyId(doc.id);
+    try {
+      const url = await fetchPdf(doc);
       const a = document.createElement("a"); a.href = url;
-      a.download = `${doc.employeeName}_${doc.type}.pdf`; a.click();
-    } catch { alert("Failed to download document."); }
+      a.download = `${doc.employeeName.replace(/[^a-zA-Z0-9]/g, "_")}_${doc.type.replace(/\s+/g, "_")}.pdf`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      toast.error(await errorMessage(err, "The document could not be downloaded."));
+    } finally { setBusyId(null); }
   };
 
   const handleDownloadBlankTemplate = async () => {
@@ -39,8 +71,8 @@ export default function DocumentLibrary() {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-    } catch {
-      alert("Failed to generate blank template.");
+    } catch (err) {
+      toast.error(await errorMessage(err, "The blank template could not be generated."));
     } finally {
       setTemplateDownloading(false);
     }
@@ -65,9 +97,9 @@ export default function DocumentLibrary() {
         </div>
 
         <div className="card p-0 overflow-hidden">
-          <div className="p-6 border-b border-outline-variant">
+          <div className="p-4 sm:p-6 border-b border-outline-variant">
             {/* Tabs */}
-            <div className="flex gap-2 mb-4">
+            <div className="flex gap-2 mb-4 overflow-x-auto">
               {[["all","All Documents"],["onboarding","Onboarding Packets"],["termination","Termination Packets"]].map(([k,l]) => (
                 <button key={k} onClick={() => setTab(k)}
                   className={`px-4 py-2 rounded-lg text-label-lg font-semibold transition-colors ${
@@ -89,6 +121,8 @@ export default function DocumentLibrary() {
             <div className="flex justify-center py-16">
               <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
             </div>
+          ) : loadError ? (
+            <ErrorState message={loadError} onRetry={load} />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full">
@@ -120,11 +154,15 @@ export default function DocumentLibrary() {
                       <td className="px-6 py-4 text-body-md text-secondary">{doc.dateCompleted}</td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <button className="text-secondary hover:text-primary transition-colors">
-                            <span className="material-symbols-outlined text-xl">visibility</span>
+                          <button onClick={() => handleView(doc)} disabled={busyId === doc.id}
+                            aria-label={`Open ${doc.type} for ${doc.employeeName}`} title="Open in a new tab"
+                            className="text-secondary hover:text-primary transition-colors disabled:opacity-50">
+                            <span className="material-symbols-outlined text-xl" aria-hidden="true">visibility</span>
                           </button>
-                          <button onClick={() => handleDownload(doc)} className="text-secondary hover:text-primary transition-colors">
-                            <span className="material-symbols-outlined text-xl">download</span>
+                          <button onClick={() => handleDownload(doc)} disabled={busyId === doc.id}
+                            aria-label={`Download ${doc.type} for ${doc.employeeName}`} title="Download"
+                            className="text-secondary hover:text-primary transition-colors disabled:opacity-50">
+                            <span className="material-symbols-outlined text-xl" aria-hidden="true">download</span>
                           </button>
                         </div>
                       </td>

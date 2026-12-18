@@ -1,160 +1,171 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import { HRSidebar } from "../../components/layout/HRSidebar";
 import { useAuth } from "../../context/AuthContext";
+import { useToast, errorMessage } from "../../components/ui/Toast";
+import { Spinner, ErrorState } from "../../components/ui/States";
 import api from "../../services/api";
+
+const WAGE_FIELDS = ["dba", "mailing_address", "payday", "workers_comp_carrier", "workers_comp_address", "workers_comp_phone", "workers_comp_policy"];
+
+function TextField({ id, label, hint, value, onChange, disabled, required, placeholder, textarea, type = "text" }) {
+  const Tag = textarea ? "textarea" : "input";
+  return (
+    <div>
+      <label htmlFor={id} className="block text-label-lg text-on-surface mb-1.5">{label}{required && " *"}</label>
+      <Tag id={id} type={textarea ? undefined : type} rows={textarea ? 2 : undefined}
+        required={required} disabled={disabled} placeholder={placeholder}
+        className={`input-field disabled:opacity-60 disabled:cursor-not-allowed ${textarea ? "resize-none" : ""}`}
+        value={value || ""} onChange={e => onChange(e.target.value)} />
+      {hint && <p className="text-label-sm text-secondary mt-1">{hint}</p>}
+    </div>
+  );
+}
 
 export default function CompanySettings() {
   const { user } = useAuth();
+  const toast = useToast();
   const isOwner = user?.role === "owner";
 
   const [form, setForm] = useState({ name: "", address: "", phone: "", email: "" });
+  const [wage, setWage] = useState({});
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState("");
-  const [error, setError] = useState("");
+  const [savingWage, setSavingWage] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true); setLoadError("");
     api.get("/hr/settings")
-      .then(r => setForm(r.data))
-      .catch(() => setError("Failed to load company settings."))
+      .then(r => {
+        const d = r.data || {};
+        setForm({ name: d.name || "", address: d.address || "", phone: d.phone || "", email: d.email || "" });
+        setWage(Object.fromEntries(WAGE_FIELDS.map(k => [k, d[k] || ""])));
+      })
+      .catch(async err => setLoadError(await errorMessage(err, "Company settings could not be loaded.")))
       .finally(() => setLoading(false));
   }, []);
 
+  useEffect(() => { load(); }, [load]);
+
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }));
+  const setW = (k, v) => setWage(p => ({ ...p, [k]: v }));
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError(""); setSuccess(""); setSaving(true);
+    setSaving(true);
     try {
       await api.put("/hr/settings", form);
-      setSuccess("Company settings saved successfully.");
+      toast.success("Company information saved.");
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to save settings.");
-    } finally {
-      setSaving(false);
-    }
+      toast.error(await errorMessage(err, "Company information could not be saved."));
+    } finally { setSaving(false); }
   };
+
+  const handleWageSubmit = async (e) => {
+    e.preventDefault();
+    setSavingWage(true);
+    try {
+      await api.put("/hr/settings/wage-notice", wage);
+      toast.success("Wage notice details saved. New and reopened wage notices will use them.");
+    } catch (err) {
+      toast.error(await errorMessage(err, "Wage notice details could not be saved."));
+    } finally { setSavingWage(false); }
+  };
+
+  const workersCompSet = !!wage.workers_comp_carrier;
 
   return (
     <div className="flex min-h-screen bg-surface">
       <HRSidebar />
       <main className="lg:ml-64 flex-1 p-4 lg:p-8 mt-14 lg:mt-0 max-w-3xl">
         <div className="mb-8">
-          <h1 className="font-headline font-bold text-display-lg text-on-surface">Company Settings</h1>
+          <h1 className="font-headline font-bold text-2xl sm:text-display-lg text-on-surface">Company Settings</h1>
           <p className="text-secondary text-body-md mt-1">
-            This information is used in all onboarding documents — address, phone, and email fields.
+            These details are used in every onboarding document and in the California wage notice.
           </p>
         </div>
 
         {loading ? (
-          <div className="flex justify-center py-20">
-            <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-          </div>
+          <div className="card"><Spinner className="py-20" /></div>
+        ) : loadError ? (
+          <div className="card"><ErrorState message={loadError} onRetry={load} /></div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="card">
-              <h2 className="font-headline font-semibold text-headline-sm text-on-surface mb-6 pb-3 border-b border-outline-variant">
-                Company Information
-              </h2>
-
-              {!isOwner && (
-                <div className="mb-4 p-3 bg-surface-container rounded-lg flex items-center gap-2">
-                  <span className="material-symbols-outlined text-secondary text-xl">info</span>
-                  <p className="text-secondary text-body-md">Only the Owner can edit company settings.</p>
-                </div>
-              )}
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-label-lg text-on-surface mb-1.5">Company Name *</label>
-                  <input
-                    required disabled={!isOwner}
-                    className="input-field disabled:opacity-60 disabled:cursor-not-allowed"
-                    value={form.name}
-                    onChange={e => set("name", e.target.value)}
-                    placeholder="Angel Trans LLC"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-label-lg text-on-surface mb-1.5">Company Address *</label>
-                  <textarea
-                    required disabled={!isOwner} rows={2}
-                    className="input-field resize-none disabled:opacity-60 disabled:cursor-not-allowed"
-                    value={form.address}
-                    onChange={e => set("address", e.target.value)}
-                    placeholder="1333 Howe Ave # 201, Sacramento, CA 95825"
-                  />
-                  <p className="text-label-sm text-secondary mt-1">
-                    Used in onboarding documents wherever company address appears.
+          <div className="space-y-6">
+            {/* Company information (owner only) */}
+            <form onSubmit={handleSubmit} className="card space-y-4">
+              <div className="pb-3 border-b border-outline-variant">
+                <h2 className="font-headline font-semibold text-headline-sm text-on-surface">Company Information</h2>
+                {!isOwner && (
+                  <p className="text-body-md text-secondary mt-1 flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-base" aria-hidden="true">lock</span>
+                    Only the Owner can change these.
                   </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-label-lg text-on-surface mb-1.5">Phone Number *</label>
-                    <input
-                      required disabled={!isOwner}
-                      className="input-field disabled:opacity-60 disabled:cursor-not-allowed"
-                      value={form.phone}
-                      onChange={e => set("phone", e.target.value)}
-                      placeholder="(916) 259-3249"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-label-lg text-on-surface mb-1.5">HR Email *</label>
-                    <input
-                      required type="email" disabled={!isOwner}
-                      className="input-field disabled:opacity-60 disabled:cursor-not-allowed"
-                      value={form.email}
-                      onChange={e => set("email", e.target.value)}
-                      placeholder="hr@angeltransllc.com"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Preview */}
-            <div className="card bg-surface-container-low border border-outline-variant">
-              <h3 className="font-headline font-semibold text-label-lg text-on-surface mb-3 flex items-center gap-2">
-                <span className="material-symbols-outlined text-xl text-primary">preview</span>
-                Document Preview
-              </h3>
-              <div className="text-body-md text-secondary space-y-1">
-                <p><span className="text-on-surface font-semibold">{form.name || "—"}</span></p>
-                <p>{form.address || "—"}</p>
-                <p>{form.phone || "—"} · {form.email || "—"}</p>
-              </div>
-              <p className="text-label-sm text-secondary mt-3">
-                This is how company details will appear in generated onboarding PDFs.
-              </p>
-            </div>
-
-            {error && (
-              <div className="p-3 bg-error-container rounded-lg flex items-center gap-2">
-                <span className="material-symbols-outlined text-error text-xl">error</span>
-                <p className="text-error text-body-md">{error}</p>
-              </div>
-            )}
-            {success && (
-              <div className="p-3 bg-success-container rounded-lg flex items-center gap-2">
-                <span className="material-symbols-outlined text-success text-xl">check_circle</span>
-                <p className="text-success text-body-md">{success}</p>
-              </div>
-            )}
-
-            {isOwner && (
-              <button type="submit" disabled={saving}
-                className="btn-primary flex items-center gap-2">
-                {saving ? (
-                  <><span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> Saving...</>
-                ) : (
-                  <><span className="material-symbols-outlined text-xl">save</span> Save Settings</>
                 )}
+              </div>
+              <TextField id="company-name" label="Legal Company Name" required disabled={!isOwner}
+                value={form.name} onChange={v => set("name", v)} placeholder="Angel Trans LLC" />
+              <TextField id="company-address" label="Physical Address of Main Office" required textarea disabled={!isOwner}
+                value={form.address} onChange={v => set("address", v)} placeholder="Street, city, state, ZIP" />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <TextField id="company-phone" label="Phone Number" required disabled={!isOwner}
+                  value={form.phone} onChange={v => set("phone", v)} placeholder="(916) 000-0000" />
+                <TextField id="company-email" label="HR Email" type="email" required disabled={!isOwner}
+                  value={form.email} onChange={v => set("email", v)} placeholder="hr@example.com" />
+              </div>
+              {isOwner && (
+                <button type="submit" disabled={saving} className="btn-primary flex items-center gap-2">
+                  {saving
+                    ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    : <span className="material-symbols-outlined text-xl" aria-hidden="true">save</span>}
+                  {saving ? "Saving..." : "Save Company Information"}
+                </button>
+              )}
+            </form>
+
+            {/* Wage notice details (owner and HR admins) */}
+            <form onSubmit={handleWageSubmit} className="card space-y-4 border-l-4 border-l-primary">
+              <div className="pb-3 border-b border-outline-variant">
+                <h2 className="font-headline font-semibold text-headline-sm text-on-surface">Wage Notice Details</h2>
+                <p className="text-body-md text-secondary mt-1">
+                  California Labor Code 2810.5 notice (onboarding section 5). Changes apply to wage notices signed from now on.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <TextField id="dba" label="Other business names (DBA)" hint="Leave blank if none."
+                  value={wage.dba} onChange={v => setW("dba", v)} placeholder="e.g. Angel Transport" />
+                <TextField id="payday" label="Regular Payday" hint="Shown on the wage notice."
+                  value={wage.payday} onChange={v => setW("payday", v)} placeholder="e.g. Every other Friday" />
+              </div>
+              <TextField id="mailing" label="Mailing Address" textarea hint="Only if different from the main office."
+                value={wage.mailing_address} onChange={v => setW("mailing_address", v)} />
+
+              <div className="pt-2">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <h3 className="font-headline font-semibold text-label-lg text-on-surface">Workers' Compensation</h3>
+                  {workersCompSet
+                    ? <span className="badge-completed">Shown on notice</span>
+                    : <span className="badge-notstarted">Hidden until filled in</span>}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <TextField id="wc-carrier" label="Insurance Carrier"
+                    value={wage.workers_comp_carrier} onChange={v => setW("workers_comp_carrier", v)} />
+                  <TextField id="wc-policy" label="Policy Number"
+                    value={wage.workers_comp_policy} onChange={v => setW("workers_comp_policy", v)} />
+                  <TextField id="wc-phone" label="Carrier Phone"
+                    value={wage.workers_comp_phone} onChange={v => setW("workers_comp_phone", v)} />
+                  <TextField id="wc-address" label="Carrier Address"
+                    value={wage.workers_comp_address} onChange={v => setW("workers_comp_address", v)} />
+                </div>
+              </div>
+
+              <button type="submit" disabled={savingWage} className="btn-primary flex items-center gap-2">
+                {savingWage
+                  ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  : <span className="material-symbols-outlined text-xl" aria-hidden="true">save</span>}
+                {savingWage ? "Saving..." : "Save Wage Notice Details"}
               </button>
-            )}
-          </form>
+            </form>
+          </div>
         )}
       </main>
     </div>

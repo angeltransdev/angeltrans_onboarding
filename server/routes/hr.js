@@ -121,7 +121,18 @@ router.get('/employees/:id/sections', async (req, res) => {
              es.date_signed AS "dateSigned", es.signed_at AS "signedAt"
       FROM sections s
       LEFT JOIN employee_sections es ON es.section_id = s.id AND es.user_id = $1
+      LEFT JOIN employee_details ed ON ed.user_id = $1
       WHERE s.is_active = TRUE
+        AND (
+          s.job_title_filter IS NULL
+          OR s.job_title_filter = ed.job_title
+          OR (s.job_title_filter = 'other'
+              AND (ed.job_title IS NULL OR ed.job_title NOT IN ('NEMT Driver', 'EMT')))
+        )
+        AND (
+          s.employment_classification_filter IS NULL
+          OR s.employment_classification_filter = COALESCE(ed.employment_classification, 'W2')
+        )
       ORDER BY COALESCE(s.display_order, s.section_number)
     `, [req.params.id]);
     res.json(rows.map(r => ({ ...r, signed: r.status === 'Completed' })));
@@ -157,7 +168,8 @@ router.get('/sections/:sectionId/preview', async (req, res) => {
       );
       if (detailRes.rows[0]) {
         const signingDate = new Date().toISOString().split('T')[0];
-        content = injectFields(section.content, detailRes.rows[0], signingDate);
+        const companyRes = await db.query('SELECT * FROM company_settings WHERE id=1');
+        content = injectFields(section.content, detailRes.rows[0], signingDate, companyRes.rows[0] || {});
       }
     }
 
@@ -168,6 +180,94 @@ router.get('/sections/:sectionId/preview', async (req, res) => {
       acknowledgements: ackRes.rows,
     });
   } catch (err) {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// ── POST /api/hr/employees/:id/sections/:sectionId/reopen ───────────────────
+// Signed sections are locked. HR can reopen one so the employee can sign it
+// again; the previous signature is kept in the activity log as history.
+router.post('/employees/:id/sections/:sectionId/reopen', async (req, res) => {
+  const { reason } = req.body || {};
+  if (!reason?.trim()) return res.status(400).json({ message: 'Please give a reason for reopening this section.' });
+  try {
+    const { rows } = await db.query(
+      `SELECT es.*, s.title FROM employee_sections es
+       JOIN sections s ON s.id = es.section_id
+       WHERE es.user_id=$1 AND es.section_id=$2`,
+      [req.params.id, req.params.sectionId]
+    );
+    const prev = rows[0];
+    if (!prev || prev.status !== 'Completed')
+      return res.status(400).json({ message: 'Only signed sections can be reopened.' });
+
+    await db.query(
+      `UPDATE employee_sections SET status='In Progress', saved_at=NOW()
+       WHERE user_id=$1 AND section_id=$2`,
+      [req.params.id, req.params.sectionId]
+    );
+    await db.query('UPDATE employee_details SET last_activity=NOW() WHERE user_id=$1', [req.params.id]);
+
+    const signedOn = prev.date_signed ? new Date(prev.date_signed).toLocaleDateString('en-US') : 'unknown date';
+    logActivity({
+      userId: req.params.id,
+      actorId: req.user.id,
+      eventType: 'section_reopened',
+      description: `Reopened "${prev.title}" (previously signed "${prev.signature}" on ${signedOn}${prev.ip_address ? ` from ${prev.ip_address}` : ''}). Reason: ${reason.trim()}`,
+    });
+    res.json({ message: 'Section reopened. The employee can sign it again.' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// ── GET /api/hr/employees/:id/emergency-contact ─────────────────────────────
+router.get('/employees/:id/emergency-contact', async (req, res) => {
+  try {
+    const { rows } = await db.query('SELECT * FROM emergency_contacts WHERE user_id=$1', [req.params.id]);
+    const ec = rows[0];
+    if (!ec) return res.json(null);
+    logActivity({
+      userId: req.params.id,
+      actorId: req.user.id,
+      eventType: 'emergency_contact_viewed',
+      description: 'Viewed emergency contact and medical information',
+    });
+    res.json({
+      submitted: !!ec.submitted,
+      updatedAt: ec.updated_at,
+      signatureDate: ec.signature_date,
+      employee: { address: ec.employee_address, phone: ec.employee_phone },
+      medical: { hasRestrictions: !!ec.has_medical_restrictions, detail: ec.medical_restrictions_detail },
+      primary: { name: ec.primary_name, relationship: ec.primary_relationship, address: ec.primary_address, phone: ec.primary_phone, altPhone: ec.primary_alt_phone },
+      secondary: { name: ec.secondary_name, relationship: ec.secondary_relationship, address: ec.secondary_address, phone: ec.secondary_phone, altPhone: ec.secondary_alt_phone },
+      physician: { name: ec.doctor_name, address: ec.doctor_address, phone: ec.doctor_phone },
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// ── GET /api/hr/employees/:id/termination/download ──────────────────────────
+router.get('/employees/:id/termination/download', async (req, res) => {
+  try {
+    const { rows } = await db.query(
+      `SELECT d.*, u.name FROM documents d JOIN users u ON u.id=d.user_id
+       WHERE d.user_id=$1 AND d.type='Termination Packet' ORDER BY d.created_at DESC LIMIT 1`,
+      [req.params.id]
+    );
+    if (!rows[0]) return res.status(404).json({ message: 'The termination packet has not been signed yet.' });
+    const fs = require('fs');
+    if (!fs.existsSync(rows[0].storage_path))
+      return res.status(404).json({ message: 'The termination PDF file is no longer on the server.' });
+    const name = rows[0].name?.replace(/[^a-zA-Z0-9]/g, '_') || 'employee';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}_Termination_Packet.pdf"`);
+    fs.createReadStream(rows[0].storage_path).pipe(res);
+  } catch (err) {
+    console.error(err);
     res.status(500).json({ message: 'Server error.' });
   }
 });
@@ -551,7 +651,7 @@ router.get('/settings', async (req, res) => {
 router.put('/settings', requireOwner, async (req, res) => {
   const { name, address, phone, email } = req.body;
   if (!name || !address || !phone || !email)
-    return res.status(400).json({ message: 'All fields are required.' });
+    return res.status(400).json({ message: 'Company name, address, phone and HR email are required.' });
   try {
     const { rows } = await db.query(`
       INSERT INTO company_settings (id, name, address, phone, email, updated_at)
@@ -561,6 +661,28 @@ router.put('/settings', requireOwner, async (req, res) => {
     `, [name, address, phone, email]);
     res.json(rows[0]);
   } catch (err) {
+    res.status(500).json({ message: 'Server error.' });
+  }
+});
+
+// ── PUT /api/hr/settings/wage-notice (owner and HR admins) ──────────────────
+// Labor Code 2810.5 details shown on the wage notice. Blank values are allowed;
+// workers' comp lines only appear on the notice once they are filled in.
+router.put('/settings/wage-notice', async (req, res) => {
+  const opt = (k) => (typeof req.body?.[k] === 'string' && req.body[k].trim()) ? req.body[k].trim() : null;
+  try {
+    const { rows } = await db.query(`
+      UPDATE company_settings SET dba=$1, mailing_address=$2, payday=$3, workers_comp_carrier=$4,
+        workers_comp_address=$5, workers_comp_phone=$6, workers_comp_policy=$7, updated_at=NOW()
+      WHERE id=1 RETURNING *
+    `, [opt('dba'), opt('mailing_address'), opt('payday'), opt('workers_comp_carrier'),
+        opt('workers_comp_address'), opt('workers_comp_phone'), opt('workers_comp_policy')]);
+    if (!rows[0]) return res.status(404).json({ message: 'Company settings have not been set up yet.' });
+    res.json(rows[0]);
+  } catch (err) {
+    console.error(err);
+    if (err.code === '42703')
+      return res.status(500).json({ message: 'The wage notice fields are not set up in the database yet. Please run the wage notice settings migration.' });
     res.status(500).json({ message: 'Server error.' });
   }
 });

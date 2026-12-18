@@ -1,9 +1,11 @@
 import { useState, useEffect } from "react";
 import { HRSidebar } from "../../components/layout/HRSidebar";
 import { useAuth } from "../../context/AuthContext";
+import { useToast, errorMessage } from "../../components/ui/Toast";
 import api from "../../services/api";
 
 export default function AdminManagement() {
+  const toast = useToast();
   const { user } = useAuth();
   const [admins, setAdmins] = useState([]);
   const [form, setForm] = useState({ name:"", email:"", role:"hr_admin" });
@@ -15,7 +17,9 @@ export default function AdminManagement() {
   const [granting, setGranting] = useState(false);
 
   const fetchAdmins = () => {
-    api.get("/hr/admins").then(r => setAdmins(r.data)).catch(()=>{}).finally(()=>setLoading(false));
+    api.get("/hr/admins").then(r => setAdmins(r.data))
+      .catch(async err => toast.error(await errorMessage(err, "The admin list could not be loaded.")))
+      .finally(()=>setLoading(false));
   };
   useEffect(fetchAdmins, []);
 
@@ -46,7 +50,7 @@ export default function AdminManagement() {
       setForm({ name:"", email:"", role:"hr_admin" });
       setShowForm(false);
       fetchAdmins();
-      alert(res.data.message);
+      toast.success(res.data.message || "HR access granted.");
     } catch(err) {
       setError(err.response?.data?.message || "Failed to grant access.");
     } finally {
@@ -57,7 +61,7 @@ export default function AdminManagement() {
   const handleRemove = async (id) => {
     if(!confirm("Remove this admin?")) return;
     try { await api.delete(`/hr/admins/${id}`); fetchAdmins(); }
-    catch { alert("Failed to remove admin."); }
+    catch (err) { toast.error(await errorMessage(err, "The admin could not be removed.")); }
   };
 
   return (

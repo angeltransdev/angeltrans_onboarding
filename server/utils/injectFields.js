@@ -36,7 +36,7 @@ const injectFields = (content, details, signedDate = null, company = {}) => {
     ? `[✓] There is a state or federal emergency or disaster declaration applicable to the county or counties where the employee will work issued within 30 days before the employee's first day of employment and that may affect their health and safety during employment. (${details.emergency_details || '__________'})`
     : `[ ] There is a state or federal emergency or disaster declaration applicable to the county or counties where the employee will work issued within 30 days before the employee's first day of employment and that may affect their health and safety during employment. (State emergency or disaster declaration and how it may affect health or safety: __________ )`;
 
-  return content
+  return fillWageNotice(content, details, company)
     // ── Employee fields ───────────────────────────────────────────────────
     .replace(/\{\{employee_name\}\}/g,      details.name             || '______________________________')
     .replace(/\{\{job_title\}\}/g,          details.job_title        || '______________________________')
@@ -71,5 +71,56 @@ const injectFields = (content, details, signedDate = null, company = {}) => {
     .replace(/\(916\)\s*259-3249/g,  company.phone || '(916) 259-3249')
     .replace(/hr@angeltrans\.com(?!llc)/g, company.email || 'hr@angeltransllc.com');
 };
+
+// ── Section 5 — Labor Code 2810.5 wage notice ─────────────────────────────
+// The stored notice has empty EMPLOYEE / EMPLOYER / WAGE INFORMATION / WORKERS'
+// COMPENSATION blocks. Fill each one (only when it is still empty) from the
+// employee's details and the owner-managed company settings.
+const BLANK = '______________________________';
+const money = (v) => (v ? `$${Number(v).toFixed(2)}` : '$__________');
+
+function fillWageNotice(content, details, company = {}) {
+  if (!/WORKERS'? COMPENSATION INFORMATION/i.test(content)) return content;
+
+  const rule = '={10,}';
+  const fillBlock = (text, heading, lines) => {
+    const re = new RegExp(`(${rule}\\n${heading}\\n${rule}\\n)(\\s*\\n)(?=${rule})`);
+    return text.replace(re, (_, head) => `${head}${lines.join('\n')}\n\n`);
+  };
+
+  const physical = company.address || BLANK;
+  const blocks = {
+    EMPLOYEE: [
+      `Employee Name: ${details.name || BLANK}`,
+      `Job Title: ${details.job_title || BLANK}`,
+      `Start Date: ${details.start_date ? new Date(details.start_date).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : BLANK}`,
+    ],
+    EMPLOYER: [
+      `Legal Name of Hiring Employer: ${company.name || 'Angel Trans LLC'}`,
+      `Other Names Hiring Employer Uses ("doing business as"): ${company.dba || 'None'}`,
+      `Physical Address of Main Office: ${physical}`,
+      `Mailing Address (if different): ${company.mailing_address || 'Same as above'}`,
+      `Telephone Number: ${company.phone || BLANK}`,
+    ],
+    'WAGE INFORMATION': [
+      `Rate(s) of Pay: ${money(details.hourly_rate)} per hour`,
+      `Overtime Rate(s) of Pay: ${money(details.overtime_rate)} per hour`,
+      `Rate by (check box): [✓] Hour  [ ] Shift  [ ] Day  [ ] Week  [ ] Salary  [ ] Piece rate  [ ] Commission  [ ] Other`,
+      `Allowances, if any, claimed as part of minimum wage (including meal or lodging allowances): None`,
+      `Regular Payday: ${company.payday || BLANK}`,
+    ],
+    // Workers' comp lines appear only once the owner fills them in under Company Settings.
+    "WORKERS'? COMPENSATION INFORMATION": [
+      company.workers_comp_carrier && `Insurance Carrier's Name: ${company.workers_comp_carrier}`,
+      company.workers_comp_address && `Carrier's Address: ${company.workers_comp_address}`,
+      company.workers_comp_phone   && `Carrier's Telephone: ${company.workers_comp_phone}`,
+      company.workers_comp_policy  && `Policy No.: ${company.workers_comp_policy}`,
+    ].filter(Boolean),
+  };
+
+  let out = content;
+  for (const [heading, lines] of Object.entries(blocks)) if (lines.length) out = fillBlock(out, heading, lines);
+  return out;
+}
 
 module.exports = { injectFields };

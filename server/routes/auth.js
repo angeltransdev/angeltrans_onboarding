@@ -5,9 +5,23 @@ const crypto   = require('crypto');
 const db       = require('../models/db');
 const { sendEmail } = require('../utils/email');
 const { logActivity } = require('../utils/activityLog');
+const { rateLimit, clientIp } = require('../utils/rateLimit');
+
+const FIFTEEN_MIN = 15 * 60 * 1000;
+// Per IP + email, so one person mistyping does not lock out a shared office IP.
+const loginLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN, max: 10,
+  keyFn: (req) => `login:${clientIp(req)}:${(req.body?.email || '').toLowerCase().trim()}`,
+  message: 'Too many sign-in attempts. Please wait 15 minutes and try again, or reset your password.',
+});
+const resetLimiter = rateLimit({
+  windowMs: FIFTEEN_MIN, max: 5,
+  keyFn: (req) => `reset:${clientIp(req)}`,
+  message: 'Too many reset requests. Please wait 15 minutes and try again.',
+});
 
 // ── POST /api/auth/login ─────────────────────────────────────────────────────
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password)
     return res.status(400).json({ message: 'Email and password are required.' });
@@ -73,7 +87,7 @@ router.post('/set-password', async (req, res) => {
 });
 
 // ── POST /api/auth/forgot-password ───────────────────────────────────────────
-router.post('/forgot-password', async (req, res) => {
+router.post('/forgot-password', resetLimiter, async (req, res) => {
   const { email } = req.body;
   try {
     const { rows } = await db.query('SELECT * FROM users WHERE email = $1', [email?.toLowerCase()]);

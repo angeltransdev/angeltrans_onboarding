@@ -15,7 +15,8 @@ export default function InitiateTermination() {
   const set = (k,v) => setForm(p => ({...p, [k]:v}));
 
   useEffect(() => {
-    api.get("/hr/employees?status=Active,Onboarding").then(r => setEmployees(r.data)).catch(()=>{});
+    api.get("/hr/employees?status=Active,Onboarding").then(r => setEmployees(r.data))
+      .catch(() => setError("The employee list could not be loaded. Please refresh the page."));
   }, []);
 
   const handleSubmit = async () => {

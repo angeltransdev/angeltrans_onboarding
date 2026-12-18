@@ -77,7 +77,7 @@ router.get('/sections/progress', async (req, res) => {
 router.get('/sections/:id', async (req, res) => {
   try {
     // Get section content
-    const [secRes, detailRes, ackRes, sigRes, totalRes] = await Promise.all([
+    const [secRes, detailRes, ackRes, sigRes, totalRes, companyRes] = await Promise.all([
       db.query('SELECT * FROM sections WHERE id=$1', [req.params.id]),
       db.query(`SELECT ed.*, u.name FROM employee_details ed
                 JOIN users u ON u.id = ed.user_id WHERE ed.user_id = $1`, [req.user.id]),
@@ -101,6 +101,7 @@ router.get('/sections/:id', async (req, res) => {
             OR s.employment_classification_filter = COALESCE(ed.employment_classification, 'W2')
           )
       `, [req.user.id]),
+      db.query('SELECT * FROM company_settings WHERE id=1'),
     ]);
 
     if (!secRes.rows[0]) return res.status(404).json({ message: 'Section not found.' });
@@ -112,7 +113,7 @@ router.get('/sections/:id', async (req, res) => {
     // Inject employee-specific fields into content
     // For S24 Annual Agreement, pass today's date so year is auto-filled
     const signingDate = new Date().toISOString().split('T')[0];
-    const injectedContent = injectFields(section.content, details, signingDate);
+    const injectedContent = injectFields(section.content, details, signingDate, companyRes.rows[0] || {});
 
     // Build prefilled fields for display
     const prefilledFields = details ? [
@@ -136,6 +137,8 @@ router.get('/sections/:id', async (req, res) => {
       status:          existing?.status || 'Not Started',
       savedSignature:  existing?.signature || '',
       savedName:       existing?.printed_name || '',
+      dateSigned:      existing?.date_signed || null,
+      signedAt:        existing?.signed_at || null,
     });
   } catch (err) {
     console.error(err);
@@ -147,6 +150,13 @@ router.get('/sections/:id', async (req, res) => {
 router.post('/sections/:id/save', async (req, res) => {
   const { fields, initials } = req.body;
   try {
+    const locked = await db.query(
+      `SELECT status FROM employee_sections WHERE user_id=$1 AND section_id=$2`,
+      [req.user.id, req.params.id]
+    );
+    if (locked.rows[0]?.status === 'Completed')
+      return res.status(409).json({ message: 'This section is already signed. Ask HR to reopen it if something needs to change.' });
+
     await db.query(`
       INSERT INTO employee_sections (user_id, section_id, status, signature, printed_name, saved_at)
       VALUES ($1,$2,'In Progress',$3,$4,NOW())
@@ -176,17 +186,26 @@ router.post('/sections/:id/save', async (req, res) => {
 // ── POST /api/employee/sections/:id/sign (complete section) ──────────────────
 router.post('/sections/:id/sign', async (req, res) => {
   const { fields, initials } = req.body;
-  if (!fields?.signature || !fields?.date)
-    return res.status(400).json({ message: 'Signature and date are required.' });
+  if (!fields?.signature?.trim())
+    return res.status(400).json({ message: 'Signature is required.' });
   try {
     const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
 
+    // Completed sections are locked; HR must reopen a section before it can be signed again.
+    const locked = await db.query(
+      `SELECT status FROM employee_sections WHERE user_id=$1 AND section_id=$2`,
+      [req.user.id, req.params.id]
+    );
+    if (locked.rows[0]?.status === 'Completed')
+      return res.status(409).json({ message: 'This section is already signed. Ask HR to reopen it if something needs to change.' });
+
+    // The signing date always comes from the server (Pacific time), never from the client.
     await db.query(`
       INSERT INTO employee_sections (user_id, section_id, status, signature, printed_name, date_signed, ip_address, signed_at)
-      VALUES ($1,$2,'Completed',$3,$4,$5,$6,NOW())
+      VALUES ($1,$2,'Completed',$3,$4,(NOW() AT TIME ZONE 'America/Los_Angeles')::date,$5,NOW())
       ON CONFLICT (user_id, section_id) DO UPDATE
-      SET status='Completed', signature=$3, printed_name=$4, date_signed=$5, ip_address=$6, signed_at=NOW()
-    `, [req.user.id, req.params.id, fields.signature, fields.printedName, fields.date, ip]);
+      SET status='Completed', signature=$3, printed_name=$4, date_signed=(NOW() AT TIME ZONE 'America/Los_Angeles')::date, ip_address=$5, signed_at=NOW()
+    `, [req.user.id, req.params.id, fields.signature.trim(), fields.printedName, ip]);
 
     // Save initials
     if (initials) {
@@ -405,8 +424,8 @@ router.get('/termination-packet', async (req, res) => {
 
 // ── POST /api/employee/termination-packet/:sectionId/sign ────────────────────
 router.post('/termination-packet/:sectionId/sign', async (req, res) => {
-  const { signature, printedName, date } = req.body;
-  if (!signature || !date) return res.status(400).json({ message: 'Signature and date required.' });
+  const { signature, printedName } = req.body;
+  if (!signature?.trim()) return res.status(400).json({ message: 'Signature is required.' });
   try {
     const termRes = await db.query(
       `SELECT * FROM terminations WHERE user_id=$1 AND status='Pending' ORDER BY created_at DESC LIMIT 1`,
@@ -417,10 +436,9 @@ router.post('/termination-packet/:sectionId/sign', async (req, res) => {
 
     await db.query(`
       INSERT INTO termination_signing (termination_id, section_id, signature, printed_name, date_signed, signed_at)
-      VALUES ($1,$2,$3,$4,$5,NOW())
-      ON CONFLICT (termination_id, section_id) DO UPDATE
-      SET signature=$3, printed_name=$4, date_signed=$5, signed_at=NOW()
-    `, [termId, req.params.sectionId, signature, printedName, date]);
+      VALUES ($1,$2,$3,$4,(NOW() AT TIME ZONE 'America/Los_Angeles')::date,NOW())
+      ON CONFLICT (termination_id, section_id) DO NOTHING
+    `, [termId, req.params.sectionId, signature.trim(), printedName]);
 
     // Check if all termination sections signed
     const check = await db.query(`
@@ -609,7 +627,7 @@ router.post('/emergency-contact/save', async (req, res) => {
       primaryName || null, primaryRelationship || null, primaryAddress || null, primaryPhone || null, primaryAltPhone || null,
       secondaryName || null, secondaryRelationship || null, secondaryAddress || null, secondaryPhone || null, secondaryAltPhone || null,
       doctorName || null, doctorAddress || null, doctorPhone || null,
-      employeeSignature || null, signatureDate || null,
+      employeeSignature || null, null,
     ]);
     res.json({ message: 'Progress saved.' });
   } catch (err) {
@@ -631,8 +649,8 @@ router.post('/emergency-contact/submit', async (req, res) => {
 
   if (!primaryName || !primaryRelationship || !primaryPhone)
     return res.status(400).json({ message: 'Primary contact name, relationship, and phone are required.' });
-  if (!employeeSignature || !signatureDate)
-    return res.status(400).json({ message: 'Signature and date are required.' });
+  if (!employeeSignature?.trim())
+    return res.status(400).json({ message: 'Signature is required.' });
 
   const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
   try {
@@ -644,21 +662,21 @@ router.post('/emergency-contact/submit', async (req, res) => {
         secondary_name, secondary_relationship, secondary_address, secondary_phone, secondary_alt_phone,
         doctor_name, doctor_address, doctor_phone,
         employee_signature, signature_date, submitted, updated_at
-      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,TRUE,NOW())
+      ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,COALESCE($20, (NOW() AT TIME ZONE 'America/Los_Angeles')::date),TRUE,NOW())
       ON CONFLICT (user_id) DO UPDATE SET
         employee_address=$2, employee_phone=$3,
         has_medical_restrictions=$4, medical_restrictions_detail=$5,
         primary_name=$6, primary_relationship=$7, primary_address=$8, primary_phone=$9, primary_alt_phone=$10,
         secondary_name=$11, secondary_relationship=$12, secondary_address=$13, secondary_phone=$14, secondary_alt_phone=$15,
         doctor_name=$16, doctor_address=$17, doctor_phone=$18,
-        employee_signature=$19, signature_date=$20, submitted=TRUE, updated_at=NOW()
+        employee_signature=$19, signature_date=COALESCE($20, (NOW() AT TIME ZONE 'America/Los_Angeles')::date), submitted=TRUE, updated_at=NOW()
     `, [
       req.user.id, employeeAddress || null, employeePhone || null,
       hasMedicalRestrictions || false, medicalRestrictionsDetail || null,
       primaryName, primaryRelationship, primaryAddress || null, primaryPhone, primaryAltPhone || null,
       secondaryName || null, secondaryRelationship || null, secondaryAddress || null, secondaryPhone || null, secondaryAltPhone || null,
       doctorName || null, doctorAddress || null, doctorPhone || null,
-      employeeSignature, signatureDate,
+      employeeSignature.trim(), null,
     ]);
 
     logActivity({
