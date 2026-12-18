@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 
 const ToastContext = createContext(null);
 
 const STYLES = {
-  success: { box: "bg-success-container border-success/30", icon: "check_circle", text: "text-success" },
-  error:   { box: "bg-error-container border-error/30",     icon: "error",        text: "text-error" },
-  info:    { box: "bg-white border-outline-variant",         icon: "info",         text: "text-on-surface" },
+  success: { icon: CheckCircle2, color: "text-[#7fd1a4]" },
+  error:   { icon: AlertCircle,  color: "text-[#ff9c92]" },
+  info:    { icon: Info,         color: "text-ink-muted" },
 };
 
 export function ToastProvider({ children }) {
@@ -32,16 +33,15 @@ export function ToastProvider({ children }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      <div className="fixed bottom-4 right-4 left-4 sm:left-auto z-[60] flex flex-col gap-2 sm:w-96" aria-live="polite" role="status">
+      <div className="no-print pointer-events-none fixed inset-x-4 bottom-4 z-[60] flex flex-col gap-2 sm:left-auto sm:w-96" aria-live="polite" role="status">
         {toasts.map((t) => {
-          const s = STYLES[t.type] || STYLES.info;
+          const { icon: Icon, color } = STYLES[t.type] || STYLES.info;
           return (
-            <div key={t.id} className={`flex items-start gap-3 p-3 rounded-xl border shadow-card-lg ${s.box}`}>
-              <span className={`material-symbols-outlined text-xl ${s.text}`} aria-hidden="true">{s.icon}</span>
-              <p className={`flex-1 text-body-md ${s.text}`}>{t.message}</p>
-              <button onClick={() => dismiss(t.id)} aria-label="Dismiss notification"
-                className={`${s.text} opacity-70 hover:opacity-100`}>
-                <span className="material-symbols-outlined text-xl" aria-hidden="true">close</span>
+            <div key={t.id} className="pointer-events-auto flex animate-rise items-start gap-3 rounded-lg bg-ink py-2 pl-4 pr-2 text-white shadow-float">
+              <Icon size={18} className={`mt-2 shrink-0 ${color}`} aria-hidden="true" />
+              <p className="flex-1 py-1.5 text-sm">{t.message}</p>
+              <button type="button" onClick={() => dismiss(t.id)} aria-label="Dismiss notification" className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-ink-muted hover:text-white">
+                <X size={16} aria-hidden="true" />
               </button>
             </div>
           );

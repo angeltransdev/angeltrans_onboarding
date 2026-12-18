@@ -24,13 +24,18 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, []);
 
-  const login = async (email, password) => {
-    const { data } = await api.post("/auth/login", { email, password });
-    localStorage.setItem("at_token", data.token);
-    api.defaults.headers.common["Authorization"] = `Bearer ${data.token}`;
-    const decoded = jwtDecode(data.token);
+  // Used by the invite flow too, where the server signs the person in directly.
+  const signInWithToken = (token) => {
+    localStorage.setItem("at_token", token);
+    api.defaults.headers.common["Authorization"] = `Bearer ${token}`;
+    const decoded = jwtDecode(token);
     setUser(decoded);
     return decoded;
+  };
+
+  const login = async (email, password) => {
+    const { data } = await api.post("/auth/login", { email, password });
+    return signInWithToken(data.token);
   };
 
   const logout = () => {
@@ -40,7 +45,7 @@ export const AuthProvider = ({ children }) => {
   };
 
   return (
-    <AuthContext.Provider value={{ user, login, logout, loading }}>
+    <AuthContext.Provider value={{ user, login, signInWithToken, logout, loading }}>
       {children}
     </AuthContext.Provider>
   );

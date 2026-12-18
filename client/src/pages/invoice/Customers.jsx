@@ -1,113 +1,90 @@
-import { useEffect, useRef, useState } from "react";
-import { Mail, Pencil, Plus, Search, Trash2, UsersRound, X } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { Pencil, Plus, Trash2, UsersRound } from "lucide-react";
+import { Button, IconButton } from "../../components/ui/Button";
+import { DataTable } from "../../components/ui/DataTable";
+import { Alert, PageHeader, Panel } from "../../components/ui/Display";
+import { Field, Input, SearchInput, Textarea } from "../../components/ui/Field";
+import { Modal, useConfirm } from "../../components/ui/Modal";
+import { EmptyState, ErrorState, Skeleton } from "../../components/ui/States";
+import { errorMessage, useToast } from "../../components/ui/Toast";
 import api from "../../services/api";
-import { Alert, errorMessage, Layout } from "./shared";
-import "./customers.css";
 
-const empty = { name: "", email: "", address: "", phone: "" };
+const EMPTY = { name: "", email: "", address: "", phone: "" };
 
-function CustomerEditor({ customer, saving, error, onSave, onCancel }) {
-  const dialog = useRef(null);
+function CustomerModal({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(customer);
-  useEffect(() => { const element = dialog.current; element.showModal(); return () => element.close(); }, []);
-  const set = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
-
-  return <dialog ref={dialog} className="customer-dialog" aria-labelledby="customer-dialog-title"
-    onCancel={event => { event.preventDefault(); if (!saving) onCancel(); }}>
-    <form onSubmit={event => { event.preventDefault(); onSave(form); }}>
-      <header className="customer-dialog-header">
-        <div><p className="invoice-list-kicker">CUSTOMER DETAILS</p><h2 id="customer-dialog-title">{customer.id ? "Edit customer" : "Add customer"}</h2>
-          <p>These details are used when you create invoices.</p></div>
-        <button type="button" className="customer-close" aria-label="Close customer form" disabled={saving} onClick={onCancel}><X size={19} /></button>
-      </header>
-      <div className="customer-dialog-body">
-        <Alert error={error} />
-        <label className="invoice-field">Customer name <span className="customer-required">Required</span>
-          <input className="invoice-input" required maxLength={255} autoFocus value={form.name} onChange={e => set("name", e.target.value)} placeholder="Business or customer name" /></label>
-        <label className="invoice-field">Email address <span className="customer-required">Required</span>
-          <input className="invoice-input" required type="email" maxLength={255} value={form.email} onChange={e => set("email", e.target.value)} placeholder="name@example.com" /></label>
-        <label className="invoice-field">Phone <span className="customer-optional">Optional</span>
-          <input className="invoice-input" type="tel" maxLength={100} value={form.phone} onChange={e => set("phone", e.target.value)} placeholder="Phone number" /></label>
-        <label className="invoice-field">Billing address <span className="customer-optional">Optional</span>
-          <textarea className="invoice-input" rows={3} maxLength={2000} value={form.address} onChange={e => set("address", e.target.value)} placeholder="Street address, city, state and ZIP" /></label>
-      </div>
-      <footer className="customer-dialog-footer"><button type="button" className="customer-button-secondary" disabled={saving} onClick={onCancel}>Cancel</button>
-        <button className="invoice-create-button" disabled={saving}>{saving ? "Saving..." : customer.id ? "Save changes" : "Add customer"}</button></footer>
-    </form>
-  </dialog>;
-}
-
-function CustomerActions({ customer, busy, onEdit, onDelete }) {
-  return <div className="customer-actions">
-    <button className="customer-action" disabled={busy} onClick={() => onEdit(customer)} aria-label={`Edit ${customer.name}`}><Pencil size={15} /> Edit</button>
-    {customer.invoiceCount === 0 ? <button className="customer-action customer-action-delete" disabled={busy} onClick={() => onDelete(customer)} aria-label={`Delete ${customer.name}`}><Trash2 size={15} /> Delete</button>
-      : <span className="customer-protected">{Number.isInteger(customer.invoiceCount) ? "Linked to invoices" : "Invoice count unavailable"}</span>}
-  </div>;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const bind = k => ({ value: form[k] || "", onChange: e => setForm(f => ({ ...f, [k]: e.target.value })) });
+  const save = async (e) => {
+    e.preventDefault(); setBusy(true); setError("");
+    try {
+      if (form.id) await api.put(`/invoices/customers/${form.id}`, form); else await api.post("/invoices/customers", form);
+      onSaved(form.id ? "Customer updated." : "Customer added.");
+    } catch (err) { setError(await errorMessage(err, "The customer could not be saved.")); setBusy(false); }
+  };
+  return (
+    <Modal title={form.id ? "Edit customer" : "Add a customer"} description="These details are used when you create invoices." onClose={onClose} busy={busy}
+      footer={<><Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button><Button type="submit" form="customer-form" loading={busy}>{form.id ? "Save changes" : "Add customer"}</Button></>}>
+      <form id="customer-form" onSubmit={save} className="space-y-5">
+        <Alert>{error}</Alert>
+        <Field label="Customer name" required><Input data-autofocus maxLength={255} {...bind("name")} /></Field>
+        <Field label="Email address" required hint="Invoices are sent here."><Input type="email" maxLength={255} {...bind("email")} /></Field>
+        <Field label="Phone" optional><Input type="tel" maxLength={100} {...bind("phone")} /></Field>
+        <Field label="Billing address" optional><Textarea maxLength={2000} placeholder="Street, city, state, ZIP" {...bind("address")} /></Field>
+      </form>
+    </Modal>
+  );
 }
 
 export default function Customers() {
-  const [customers, setCustomers] = useState([]);
-  const [form, setForm] = useState(null);
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [customers, setCustomers] = useState(null);
+  const [editing, setEditing] = useState(null);
   const [error, setError] = useState("");
-  const [formError, setFormError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
-  const load = async () => { const response = await api.get("/invoices/customers"); setCustomers(response.data); };
-  useEffect(() => { load().catch(e => { setLoadFailed(true); setError(errorMessage(e, "Could not load customers.")); }).finally(() => setLoading(false)); }, []);
+  const load = useCallback(() => {
+    setError("");
+    return api.get("/invoices/customers").then(r => setCustomers(r.data))
+      .catch(async err => { setCustomers(null); setError(await errorMessage(err, "Customers could not be loaded.")); });
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const edit = customer => { setError(""); setSuccess(""); setFormError(""); setForm(customer ? { ...customer } : { ...empty }); };
-  const save = async customer => {
-    setBusy(true); setFormError("");
-    try {
-      if (customer.id) await api.put(`/invoices/customers/${customer.id}`, customer);
-      else await api.post("/invoices/customers", customer);
-      setForm(null); setSuccess(customer.id ? "Customer updated." : "Customer added.");
-      try { await load(); } catch { setError("Customer saved, but the list could not be refreshed. Reload the page."); }
-    } catch (err) { setFormError(errorMessage(err, "Could not save customer.")); }
-    finally { setBusy(false); }
-  };
-  const remove = async customer => {
-    if (!window.confirm(`Permanently delete ${customer.name}? This cannot be undone.`)) return;
-    setBusy(true); setError(""); setSuccess("");
-    try {
-      await api.delete(`/invoices/customers/${customer.id}`);
-      setSuccess("Customer deleted.");
-      try { await load(); } catch { setError("Customer deleted, but the list could not be refreshed. Reload the page."); }
-    } catch (err) {
-      setError(errorMessage(err, "Could not delete customer."));
-      if (err.response?.status === 409) {
-        try { await load(); } catch { setError("This customer may have invoices, and the list could not be refreshed. Reload the page."); }
-      }
+  const remove = async (c) => {
+    if (!(await confirm({ tone: "danger", title: `Delete ${c.name}?`, message: "This customer will be permanently deleted. This can't be undone.", confirmLabel: "Delete customer" }))) return;
+    setBusy(true);
+    try { await api.delete(`/invoices/customers/${c.id}`); toast.success("Customer deleted."); await load(); }
+    catch (err) {
+      toast.error(await errorMessage(err, "The customer could not be deleted."));
+      if (err.response?.status === 409) await load();
     } finally { setBusy(false); }
   };
   const query = search.trim().toLowerCase();
-  const filtered = customers.filter(c => `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(query));
-
-  return <Layout title="Customers" subtitle="Keep your billing contacts organized and ready for invoicing."
-    action={<button className="invoice-create-button" disabled={busy} onClick={() => edit(null)}><Plus size={17} /> Add customer</button>}>
-    <Alert error={error} />
-    {success && <div role="status" className="invoice-list-success">{success}</div>}
-    <section className="invoice-list-panel" aria-labelledby="customer-directory-title">
-      <div className="invoice-list-heading"><div><p className="invoice-list-kicker">BILLING WORKSPACE</p><h2 id="customer-directory-title">Customer directory</h2>
-        <p>Manage the people and businesses you bill.</p></div>
-        {!loading && !loadFailed && <span className="invoice-list-count">{filtered.length} {filtered.length === 1 ? "customer" : "customers"}</span>}</div>
-      <div className="invoice-list-filters"><div className="invoice-list-search"><Search size={17} /><input className="invoice-input" aria-label="Search customers" placeholder="Search name, email or phone" value={search} onChange={e => setSearch(e.target.value)} /></div></div>
-      {loading ? <p className="invoice-list-empty">Loading customers...</p> : loadFailed ? <p className="invoice-list-empty">Customers are unavailable. Please try again.</p> : !filtered.length ?
-        <div className="invoice-list-empty"><UsersRound size={25} /><strong>No customers found</strong><span>{customers.length ? "Try a different search." : "Add a customer to get started."}</span></div> :
-        <><div className="customer-table-wrap"><table className="invoice-list-table customer-table"><thead><tr><th>CUSTOMER</th><th>EMAIL</th><th>PHONE</th><th>INVOICES</th><th>ACTIONS</th></tr></thead>
-          <tbody>{filtered.map(c => <tr key={c.id}><td><div className="customer-identity"><span className="customer-avatar" aria-hidden="true">{c.name.charAt(0).toUpperCase()}</span><strong>{c.name}</strong></div></td>
-            <td>{c.email}</td><td>{c.phone || "—"}</td><td><span className="customer-count">{Number.isInteger(c.invoiceCount) ? `${c.invoiceCount} ${c.invoiceCount === 1 ? "invoice" : "invoices"}` : "Unavailable"}</span></td>
-            <td><CustomerActions customer={c} busy={busy} onEdit={edit} onDelete={remove} /></td></tr>)}</tbody></table></div>
-          <div className="customer-cards">{filtered.map(c => <article className="customer-card" key={c.id}>
-            <div className="customer-identity"><span className="customer-avatar" aria-hidden="true">{c.name.charAt(0).toUpperCase()}</span><div><strong>{c.name}</strong><span className="customer-count">{Number.isInteger(c.invoiceCount) ? `${c.invoiceCount} ${c.invoiceCount === 1 ? "invoice" : "invoices"}` : "Invoice count unavailable"}</span></div></div>
-            <div className="customer-card-contact"><Mail size={15} /><span>{c.email}</span></div>{c.phone && <p className="customer-card-phone">{c.phone}</p>}
-            <CustomerActions customer={c} busy={busy} onEdit={edit} onDelete={remove} />
-          </article>)}</div></>}
-      <p className="invoice-list-footnote">Only customers with no invoices can be deleted. Invoices include drafts and finalized invoices.</p>
-    </section>
-    {form && <CustomerEditor customer={form} saving={busy} error={formError} onSave={save} onCancel={() => setForm(null)} />}
-  </Layout>;
+  const shown = (customers || []).filter(c => `${c.name} ${c.email} ${c.phone}`.toLowerCase().includes(query));
+  const columns = [
+    { key: "name", header: "Customer", sortable: true, primary: true, render: c => <div><p className="font-semibold">{c.name}</p><p className="text-caption text-muted [overflow-wrap:anywhere]">{c.email}</p></div> },
+    { key: "phone", header: "Phone", className: "tabular-nums", render: c => c.phone || "—" },
+    { key: "invoiceCount", header: "Invoices", sortable: true, align: "right", className: "tabular-nums", render: c => Number.isInteger(c.invoiceCount) ? c.invoiceCount : "—" },
+    { key: "actions", actions: "corner", align: "right", render: c => <span className="inline-flex gap-1">
+      {c.invoiceCount === 0 && <IconButton icon={Trash2} label={`Delete ${c.name}`} disabled={busy} onClick={() => remove(c)} />}
+      <IconButton icon={Pencil} label={`Edit ${c.name}`} disabled={busy} onClick={() => setEditing({ ...c })} />
+    </span> },
+  ];
+  const add = <Button icon={Plus} onClick={() => setEditing({ ...EMPTY })}>Add customer</Button>;
+  return (
+    <>
+      <PageHeader title="Customers" description="The people and businesses you bill. Customers with invoices can't be deleted." actions={add} />
+      <Panel flush className="overflow-hidden">
+        {!!customers?.length && <div className="flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-center sm:px-5"><SearchInput label="Search name, email or phone" value={search} onChange={e => setSearch(e.target.value)} className="sm:w-80" />
+          <p className="text-sm text-muted sm:ml-auto" aria-live="polite">{shown.length} {shown.length === 1 ? "customer" : "customers"}</p></div>}
+        {error ? <ErrorState message={error} onRetry={load} /> : !customers ? <Skeleton />
+          : !customers.length ? <EmptyState icon={UsersRound} title="No customers yet" message="Add a customer so you can create an invoice for them." action={add} />
+          : !shown.length ? <EmptyState icon={UsersRound} title="No customers match" message="Try a different search." action={<Button variant="secondary" onClick={() => setSearch("")}>Clear search</Button>} />
+          : <DataTable caption="Customers" columns={columns} rows={shown} noun="customers" />}
+      </Panel>
+      {editing && <CustomerModal customer={editing} onClose={() => setEditing(null)} onSaved={msg => { setEditing(null); toast.success(msg); load(); }} />}
+    </>
+  );
 }

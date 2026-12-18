@@ -17,7 +17,8 @@ api.interceptors.response.use(
     if (!err.response && err.code !== "ERR_CANCELED" && canRetry) {
       return api.request({ ...cfg, retried: true });
     }
-    if (err.response?.status === 401) {
+    // A wrong password on the sign-in form is also a 401; leave that page alone so it can say so.
+    if (err.response?.status === 401 && !cfg?.url?.startsWith("/auth/")) {
       localStorage.removeItem("at_token");
       window.location.href = "/login";
     }

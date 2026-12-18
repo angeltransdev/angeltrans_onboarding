@@ -1,26 +1,29 @@
+import { saveBlob } from "../../utils/download";
 import api from "../../services/api";
 
-export function confirmInvoiceAction(invoice, type) {
-  const question = type === "return-to-draft" ? `Return this invoice to draft? It can be edited or deleted. ${invoice.status === "Sent" ? "The customer's existing viewing link will stop working. Previously emailed PDFs cannot be recalled and may no longer match. " : ""}Previously printed copies may no longer match, and current customer and company details will be used when it is approved or sent again.`
-    : type === "approve" ? "Approve this invoice? It will be locked against editing and can be printed, emailed, or marked paid."
-    : type === "send" ? `Email this invoice to ${invoice.customer.email}? Sending locks the invoice; resending invalidates the previous viewing link.`
-    : type === "delete" ? `Permanently delete draft invoice #${invoice.number} and its activity history? This cannot be undone.`
-    : "Mark this invoice as paid?";
-  return window.confirm(question);
+/** Wording for the confirm dialog shown before each invoice action. */
+export function invoiceConfirm(invoice, type) {
+  return {
+    "return-to-draft": {
+      title: `Return invoice #${invoice.number} to draft?`, confirmLabel: "Return to draft",
+      message: `You'll be able to edit or delete it again. ${invoice.status === "Sent" ? "The customer's viewing link will stop working, and PDFs already emailed can't be recalled. " : ""}Copies already printed may no longer match. Current customer and company details are used when it is approved or sent again.`,
+    },
+    approve: { title: `Approve invoice #${invoice.number}?`, confirmLabel: "Approve invoice", message: "It will be locked against editing. You can then print it, email it or mark it paid." },
+    send: {
+      title: `Email invoice #${invoice.number}?`, confirmLabel: invoice.status === "Sent" ? "Resend email" : "Send email",
+      message: `It will go to ${invoice.customer.email}. ${invoice.status === "Sent" ? "The link in the earlier email will stop working." : "Sending locks the invoice against editing."}`,
+    },
+    delete: { title: `Delete draft invoice #${invoice.number}?`, confirmLabel: "Delete draft", tone: "danger", message: "The draft and its activity history will be permanently deleted. This can't be undone." },
+    paid: { title: `Mark invoice #${invoice.number} as paid?`, confirmLabel: "Mark paid", message: `This records that ${invoice.customer.name} has paid.` },
+  }[type];
 }
 
-export const invoiceActionMessage = type => type === "return-to-draft" ? "Invoice returned to draft."
-  : type === "approve" ? "Invoice approved. You can now download it for printing."
-  : type === "send" ? "Invoice sent."
-  : type === "delete" ? "Draft invoice deleted."
-  : "Invoice marked paid.";
+export const invoiceActionMessage = type => ({
+  "return-to-draft": "Invoice returned to draft.", approve: "Invoice approved. You can now download it for printing.",
+  send: "Invoice sent.", delete: "Draft invoice deleted.",
+}[type] || "Invoice marked paid.");
 
 export async function downloadInvoice(invoice) {
   const response = await api.get(`/invoices/${invoice.id}/pdf`, { responseType: "blob" });
-  const url = URL.createObjectURL(response.data);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `invoice-${invoice.number}.pdf`;
-  link.click();
-  URL.revokeObjectURL(url);
+  saveBlob(response.data, `invoice-${invoice.number}.pdf`);
 }

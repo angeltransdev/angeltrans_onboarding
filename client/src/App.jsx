@@ -1,6 +1,9 @@
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider } from "./context/AuthContext";
 import { ProtectedRoute } from "./components/layout/ProtectedRoute";
+import { AdminLayout } from "./components/layout/AdminLayout";
+import { EmployeeLayout } from "./components/layout/EmployeeLayout";
+import { ConfirmProvider } from "./components/ui/Modal";
 import { ToastProvider } from "./components/ui/Toast";
 
 // Shared
@@ -20,6 +23,7 @@ import TerminationComplete from "./pages/employee/TerminationComplete";
 
 // HR
 import HRDashboard from "./pages/hr/HRDashboard";
+import Employees from "./pages/hr/Employees";
 import EmployeeDetail from "./pages/hr/EmployeeDetail";
 import SendOnboarding from "./pages/hr/SendOnboarding";
 import InitiateTermination from "./pages/hr/InitiateTermination";
@@ -41,7 +45,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <ToastProvider>
+        <ToastProvider><ConfirmProvider>
         <Routes>
           {/* Public */}
           <Route path="/login" element={<Login />} />
@@ -53,34 +57,38 @@ export default function App() {
           <Route path="/" element={<Navigate to="/login" replace />} />
 
           {/* Employee */}
-          <Route path="/onboarding" element={<ProtectedRoute roles={EMP}><OnboardingDashboard /></ProtectedRoute>} />
-          <Route path="/onboarding/section/:sectionId" element={<ProtectedRoute roles={EMP}><SectionSigning /></ProtectedRoute>} />
-          <Route path="/onboarding/complete" element={<ProtectedRoute roles={EMP}><OnboardingComplete /></ProtectedRoute>} />
-          <Route path="/onboarding/emergency-contact" element={<ProtectedRoute roles={EMP}><EmergencyContact /></ProtectedRoute>} />
-          <Route path="/termination" element={<ProtectedRoute roles={EMP}><TerminationSigning /></ProtectedRoute>} />
-          <Route path="/termination/complete" element={<ProtectedRoute roles={EMP}><TerminationComplete /></ProtectedRoute>} />
+          <Route element={<ProtectedRoute roles={EMP}><EmployeeLayout /></ProtectedRoute>}>
+            <Route path="/onboarding" element={<OnboardingDashboard />} />
+            <Route path="/onboarding/section/:sectionId" element={<SectionSigning />} />
+            <Route path="/onboarding/complete" element={<OnboardingComplete />} />
+            <Route path="/onboarding/emergency-contact" element={<EmergencyContact />} />
+            <Route path="/termination" element={<TerminationSigning />} />
+            <Route path="/termination/complete" element={<TerminationComplete />} />
+          </Route>
 
           {/* HR */}
-          <Route path="/hr/dashboard" element={<ProtectedRoute roles={HR}><HRDashboard /></ProtectedRoute>} />
-          <Route path="/hr/employees/:id" element={<ProtectedRoute roles={HR}><EmployeeDetail /></ProtectedRoute>} />
-          <Route path="/hr/send-onboarding" element={<ProtectedRoute roles={HR}><SendOnboarding /></ProtectedRoute>} />
-          <Route path="/hr/initiate-termination" element={<ProtectedRoute roles={HR}><InitiateTermination /></ProtectedRoute>} />
-          <Route path="/hr/terminations" element={<ProtectedRoute roles={HR}><TerminatedEmployees /></ProtectedRoute>} />
-          <Route path="/hr/documents" element={<ProtectedRoute roles={HR}><DocumentLibrary /></ProtectedRoute>} />
-          <Route path="/hr/admins" element={<ProtectedRoute roles={HR}><AdminManagement /></ProtectedRoute>} />
-          <Route path="/hr/employees" element={<ProtectedRoute roles={HR}><HRDashboard /></ProtectedRoute>} />
-          <Route path="/hr/assets" element={<ProtectedRoute roles={HR}><AssetManagement /></ProtectedRoute>} />
-          <Route path="/hr/settings" element={<ProtectedRoute roles={HR}><CompanySettings /></ProtectedRoute>} />
-          <Route path="/hr/invoice/customers" element={<ProtectedRoute roles={HR}><Customers /></ProtectedRoute>} />
-          <Route path="/hr/invoice/invoices" element={<ProtectedRoute roles={HR}><InvoiceList /></ProtectedRoute>} />
-          <Route path="/hr/invoice/invoices/new" element={<ProtectedRoute roles={HR}><InvoiceForm /></ProtectedRoute>} />
-          <Route path="/hr/invoice/invoices/:id" element={<ProtectedRoute roles={HR}><InvoiceDetails /></ProtectedRoute>} />
-          <Route path="/hr/invoice/invoices/:id/edit" element={<ProtectedRoute roles={HR}><InvoiceForm /></ProtectedRoute>} />
+          <Route element={<ProtectedRoute roles={HR}><AdminLayout /></ProtectedRoute>}>
+            <Route path="/hr/dashboard" element={<HRDashboard />} />
+            <Route path="/hr/employees/:id" element={<EmployeeDetail />} />
+            <Route path="/hr/send-onboarding" element={<SendOnboarding />} />
+            <Route path="/hr/initiate-termination" element={<InitiateTermination />} />
+            <Route path="/hr/terminations" element={<TerminatedEmployees />} />
+            <Route path="/hr/documents" element={<DocumentLibrary />} />
+            <Route path="/hr/admins" element={<AdminManagement />} />
+            <Route path="/hr/employees" element={<Employees />} />
+            <Route path="/hr/assets" element={<AssetManagement />} />
+            <Route path="/hr/settings" element={<CompanySettings />} />
+            <Route path="/hr/invoice/customers" element={<Customers />} />
+            <Route path="/hr/invoice/invoices" element={<InvoiceList />} />
+            <Route path="/hr/invoice/invoices/new" element={<InvoiceForm />} />
+            <Route path="/hr/invoice/invoices/:id" element={<InvoiceDetails />} />
+            <Route path="/hr/invoice/invoices/:id/edit" element={<InvoiceForm />} />
+          </Route>
 
           {/* 404 */}
           <Route path="*" element={<NotFound />} />
         </Routes>
-        </ToastProvider>
+        </ConfirmProvider></ToastProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CalendarDays, FileText, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
+import { Button, IconButton } from "../../components/ui/Button";
+import { Alert, PageHeader, Panel } from "../../components/ui/Display";
+import { Field, Input, Select, Textarea } from "../../components/ui/Field";
+import { ErrorState, Skeleton } from "../../components/ui/States";
+import { errorMessage } from "../../components/ui/Toast";
 import api from "../../services/api";
-import { Alert, errorMessage, Layout, money } from "./shared";
+import { money } from "./shared";
 
 const today = () => {
   const d = new Date();
@@ -24,19 +29,13 @@ const cents = (value, signed = false) => {
   const [whole, fraction = ""] = (negative ? value.slice(1) : value).split(".");
   return (negative ? -1 : 1) * (Number(whole) * 100 + Number(fraction.padEnd(2, "0")));
 };
-const input = "invoice-input";
-
-function FormField({ label, children, hint }) {
-  return <label className="invoice-field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
-}
-
 export default function InvoiceForm() {
   const { id } = useParams();
   const navigate = useNavigate();
   const [form, setForm] = useState(empty);
   const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -45,12 +44,12 @@ export default function InvoiceForm() {
         setCustomers(c.data);
         if (result) {
           const i = result.data;
-          if (i.status !== "Draft") { setError("Only draft invoices can be edited."); return; }
+          if (i.status !== "Draft") { setLoadError("Only draft invoices can be edited. Return this one to draft first."); return; }
           setForm({ ...i, paymentTerms: i.paymentTerms || "Custom", adjustment: (Number(i.adjustmentCents || 0) / 100).toFixed(2),
             items: i.items.map(item => ({ description: item.description, serviceDate: item.serviceDate || "",
               quantity: String(item.quantity ?? 1), rate: (Number(item.rateCents ?? item.amountCents) / 100).toFixed(2) })) });
         }
-      }).catch(e => { setLoadFailed(true); setError(errorMessage(e, "Could not load invoice form.")); }).finally(() => setLoading(false));
+      }).catch(async e => setLoadError(await errorMessage(e, "The invoice could not be loaded."))).finally(() => setLoading(false));
   }, [id]);
   const set = (key, value) => setForm(f => ({ ...f, [key]: value }));
   const changeItem = (index, key, value) => setForm(f => ({ ...f, items: f.items.map((item, n) => n === index ? { ...item, [key]: value } : item) }));
@@ -81,69 +80,71 @@ export default function InvoiceForm() {
     try {
       const payload = { ...form, items, adjustmentCents: adjustment };
       const result = id ? await api.put(`/invoices/${id}`, payload) : await api.post("/invoices", payload);
-      navigate(`/hr/invoice/invoices/${result.data.id}`);
-    } catch (err) { setError(errorMessage(err, "Could not save invoice.")); }
+      navigate(`/hr/invoice/invoices/${result.data.id}`, { state: { success: "Draft saved." } });
+    } catch (err) { setError(await errorMessage(err, "The invoice could not be saved.")); }
     finally { setSaving(false); }
   };
-  return <Layout title={id ? "Edit invoice" : "Create invoice"} eyebrow="INVOICING / INVOICES"
-    subtitle="Prepare a clear, professional invoice for your customer.">
-    <Link to="/hr/invoice/invoices" className="invoice-back"><ArrowLeft size={16} /> Back to invoices</Link>
-    <Alert error={error} />
-    {loading ? <div className="invoice-panel p-8 text-slate-500">Loading invoice...</div> : loadFailed || (id && form.status !== "Draft") ? null :
+  const bind = key => ({ value: form[key] ?? "", onChange: e => set(key, e.target.value) });
+  const back = id ? { to: `/hr/invoice/invoices/${id}`, label: `Invoice${form.number ? ` #${form.number}` : ""}` } : { to: "/hr/invoice/invoices", label: "Invoices" };
+  const header = <PageHeader title={id ? "Edit invoice" : "New invoice"} back={back} />;
+  if (loading || loadError) return <>{header}<Panel>{loading ? <Skeleton rows={8} className="" /> : <ErrorState message={loadError} />}</Panel></>;
+
+  return (
+    <div className="max-w-5xl">
+      {header}
       <form onSubmit={save} className="space-y-5">
-        <section className="invoice-panel">
-          <div className="invoice-section-heading"><div className="invoice-section-icon"><FileText size={18} /></div><div><h2>Invoice details</h2><p>Who you are billing and when payment is due.</p></div><span className="invoice-draft-badge">DRAFT</span></div>
-          <div className="invoice-section-body">
-            <div className="grid gap-5 lg:grid-cols-2">
-              <FormField label="Customer *" hint={!customer ? "Select the customer receiving this invoice." : null}>
-                <select className={input} required value={form.customerId} onChange={e => set("customerId", e.target.value)}><option value="">Select a customer</option>{customers.map(c => <option value={c.id} key={c.id}>{c.name} ({c.email})</option>)}</select>
-              </FormField>
-              <FormField label="Invoice number" hint="Assigned automatically when the draft is saved."><input className={input} value={id ? `#${form.number}` : "Automatically generated"} readOnly /></FormField>
+        {!customers.length && <Alert tone="info">Add a customer before creating an invoice. <Link className="link" to="/hr/invoice/customers">Go to customers</Link></Alert>}
+        <Panel title="Details">
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="sm:col-span-2">
+              <Field label="Customer" required><Select {...bind("customerId")}><option value="">Select a customer</option>{customers.map(c => <option value={c.id} key={c.id}>{c.name} ({c.email})</option>)}</Select></Field>
+              {customer && <p className="mt-2 whitespace-pre-line text-sm text-muted">{customer.address || "No billing address on file"}</p>}
             </div>
-            {customer && <div className="invoice-billing"><span className="invoice-billing-label">BILL TO</span><strong>{customer.name}</strong><span className="whitespace-pre-line">{customer.address || "No billing address on file"}</span><span>{customer.email}</span></div>}
-            {!customers.length && <p className="invoice-help">No customers yet. <Link className="text-primary font-semibold" to="/hr/invoice/customers">Add a customer</Link> before creating an invoice.</p>}
-            <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-              <FormField label="Order number"><input className={input} maxLength={255} placeholder="Optional reference" value={form.orderNumber} onChange={e => set("orderNumber", e.target.value)} /></FormField>
-              <FormField label="Invoice date *"><input type="date" className={input} required value={form.invoiceDate} onChange={e => changeInvoiceDate(e.target.value)} /></FormField>
-              <FormField label="Payment terms"><select className={input} value={form.paymentTerms} onChange={e => changeTerms(e.target.value)}>{["Due on receipt", "Net 15", "Net 30", "Net 60", "Custom"].map(t => <option key={t}>{t}</option>)}</select></FormField>
-              <FormField label="Due date *"><input type="date" className={input} required min={form.invoiceDate} value={form.dueDate} onChange={e => setForm(f => ({ ...f, dueDate: e.target.value, paymentTerms: "Custom" }))} /></FormField>
-            </div>
-            <FormField label="Subject"><input className={input} maxLength={500} placeholder="What is this invoice for?" value={form.subject} onChange={e => set("subject", e.target.value)} /></FormField>
+            <Field label="Order number" optional className="sm:col-span-2"><Input maxLength={255} {...bind("orderNumber")} /></Field>
+            <Field label="Invoice date" required><Input type="date" value={form.invoiceDate} onChange={e => changeInvoiceDate(e.target.value)} /></Field>
+            <Field label="Payment terms"><Select value={form.paymentTerms} onChange={e => changeTerms(e.target.value)}>{["Due on receipt", "Net 15", "Net 30", "Net 60", "Custom"].map(t => <option key={t}>{t}</option>)}</Select></Field>
+            <Field label="Due date" required className="sm:col-span-2 lg:col-span-1"><Input type="date" min={form.invoiceDate} value={form.dueDate} onChange={e => setForm(f => ({ ...f, dueDate: e.target.value, paymentTerms: "Custom" }))} /></Field>
+            <Field label="Subject" optional className="sm:col-span-2 lg:col-span-4"><Input maxLength={500} placeholder="What is this invoice for?" {...bind("subject")} /></Field>
           </div>
-        </section>
-        <section className="invoice-panel">
-          <div className="invoice-section-heading"><div className="invoice-section-icon"><CalendarDays size={18} /></div><div><h2>Services & charges</h2><p>Add the services provided. Amounts are calculated automatically.</p></div></div>
-          <p className="invoice-scroll-hint">Scroll the table to see all columns.</p>
-          <div className="overflow-x-auto">
-            <table className="invoice-table invoice-edit-table"><thead><tr><th>DESCRIPTION</th><th>SERVICE DATE</th><th>QTY</th><th>RATE</th><th className="text-right">AMOUNT</th><th aria-label="Remove item"></th></tr></thead>
-              <tbody>{form.items.map((item, index) => {
-                const lineAmount = (Number(item.quantity) || 0) * (cents(item.rate) || 0);
-                return <tr key={index}>
-                  <td><input aria-label={`Description ${index + 1}`} className={input} required maxLength={500} placeholder="Describe the service" value={item.description} onChange={e => changeItem(index, "description", e.target.value)} /></td>
-                  <td><input aria-label={`Service date ${index + 1}`} className={input} type="date" value={item.serviceDate} onChange={e => changeItem(index, "serviceDate", e.target.value)} /></td>
-                  <td><input aria-label={`Quantity ${index + 1}`} className={input} type="number" min="1" max="1000000" step="1" required value={item.quantity} onChange={e => changeItem(index, "quantity", e.target.value)} /></td>
-                  <td><input aria-label={`Rate ${index + 1}`} className={input} inputMode="decimal" required placeholder="0.00" value={item.rate} onChange={e => changeItem(index, "rate", e.target.value)} /></td>
-                  <td className="text-right font-semibold whitespace-nowrap">{money(lineAmount)}</td>
-                  <td><button type="button" className="invoice-remove" aria-label={`Remove line ${index + 1}`} disabled={form.items.length === 1} onClick={() => set("items", form.items.filter((_, n) => n !== index))}><Trash2 size={16} /></button></td>
-                </tr>;
-              })}</tbody></table>
-          </div>
-          <div className="invoice-section-body"><button type="button" className="invoice-add" disabled={form.items.length >= 100} onClick={() => set("items", [...form.items, newItem()])}><Plus size={16} /> Add line item</button></div>
-        </section>
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px] items-start">
-          <section className="invoice-panel"><div className="invoice-section-heading"><div><h2>Additional information</h2><p>These details will appear on the invoice.</p></div></div>
-            <div className="invoice-section-body">
-              <FormField label="Customer notes"><textarea className={input} rows={3} maxLength={4000} placeholder="Add a note for your customer" value={form.notes} onChange={e => set("notes", e.target.value)} /></FormField>
-              <FormField label="Payment instructions"><textarea className={input} rows={3} maxLength={4000} placeholder="How should the customer pay?" value={form.paymentInstructions} onChange={e => set("paymentInstructions", e.target.value)} /></FormField>
-              <FormField label="Terms & conditions"><textarea className={input} rows={3} maxLength={4000} placeholder="Add your terms and conditions" value={form.termsConditions} onChange={e => set("termsConditions", e.target.value)} /></FormField>
+        </Panel>
+        <Panel title="Services" flush>
+          <ol className="divide-y divide-line">
+            {form.items.map((item, index) => {
+              const change = key => ({ value: item[key], onChange: e => changeItem(index, key, e.target.value) });
+              return (
+                <li key={index} className="grid grid-cols-2 items-end gap-x-4 gap-y-4 px-4 py-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_10rem_6rem_8rem_7rem_2.5rem]">
+                  <Field label="Description" required className="col-span-2 lg:col-span-1"><Input maxLength={500} {...change("description")} /></Field>
+                  <Field label="Service date" className="col-span-2 sm:col-span-1"><Input type="date" {...change("serviceDate")} /></Field>
+                  <Field label="Quantity" required><Input type="number" min="1" max="1000000" step="1" {...change("quantity")} /></Field>
+                  <Field label="Rate ($)" required><Input inputMode="decimal" placeholder="0.00" {...change("rate")} /></Field>
+                  <div className="pb-2.5 lg:text-right"><p className="text-sm font-medium lg:mb-3.5">Amount</p><p className="font-semibold tabular-nums">{money((Number(item.quantity) || 0) * (cents(item.rate) || 0))}</p></div>
+                  <IconButton icon={Trash2} label={`Remove line ${index + 1}`} className="mb-0.5 justify-self-end" disabled={form.items.length === 1} onClick={() => set("items", form.items.filter((_, n) => n !== index))} />
+                </li>
+              );
+            })}
+          </ol>
+          <div className="flex flex-col gap-6 border-t border-line px-4 py-4 sm:flex-row sm:justify-between sm:px-5">
+            <div><Button variant="secondary" size="sm" icon={Plus} disabled={form.items.length >= 100} onClick={() => set("items", [...form.items, newItem()])}>Add line</Button></div>
+            <div className="w-full space-y-3 sm:max-w-xs">
+              <p className="flex justify-between text-sm tabular-nums"><span className="text-muted">Subtotal</span>{money(subtotal)}</p>
+              <Field label="Adjustment ($)" hint="Use a minus sign for a discount."><Input inputMode="decimal" {...bind("adjustment")} /></Field>
+              <p className="flex items-baseline justify-between border-t border-line pt-3"><span className="font-semibold">Total (USD)</span><span className="font-heading text-title-sm tabular-nums" aria-live="polite">{money(total)}</span></p>
             </div>
-          </section>
-          <section className="invoice-panel invoice-summary"><h2>Invoice summary</h2><div className="invoice-summary-row"><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
-            <FormField label="Adjustment ($)" hint="Use a minus sign to subtract from the total."><input className={input} inputMode="decimal" value={form.adjustment} onChange={e => set("adjustment", e.target.value)} /></FormField>
-            <div className="invoice-total"><span>Total (USD)</span><strong>{money(total)}</strong></div>
-          </section>
+          </div>
+        </Panel>
+        <Panel title="Shown at the bottom of the invoice">
+          <div className="space-y-5">
+            <Field label="Payment instructions" optional><Textarea maxLength={4000} placeholder="How should the customer pay?" {...bind("paymentInstructions")} /></Field>
+            <Field label="Notes" optional><Textarea maxLength={4000} {...bind("notes")} /></Field>
+            <Field label="Terms and conditions" optional><Textarea maxLength={4000} {...bind("termsConditions")} /></Field>
+          </div>
+        </Panel>
+        <Alert>{error}</Alert>
+        <div className="flex flex-col gap-3 sm:flex-row-reverse sm:justify-start">
+          <Button type="submit" loading={saving} disabled={!customers.length}>{saving ? "Saving" : "Save draft"}</Button>
+          <Button variant="secondary" to={back.to}>Cancel</Button>
         </div>
-        <div className="flex flex-wrap justify-end gap-3 pb-6"><Link className="btn-secondary" to="/hr/invoice/invoices">Cancel</Link><button className="btn-primary" disabled={saving || !customers.length}>{saving ? "Saving..." : "Save draft"}</button></div>
-      </form>}
-  </Layout>;
+      </form>
+    </div>
+  );
 }

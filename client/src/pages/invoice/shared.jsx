@@ -1,40 +1,48 @@
-import { HRSidebar } from "../../components/layout/HRSidebar";
-import "./invoice.css";
+import { StatusBadge } from "../../components/ui/Display";
+import { shortDay } from "../../utils/dates";
 
 export const money = cents => `${Number(cents) < 0 ? "-" : ""}$${(Math.abs(Number(cents)) / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-export const errorMessage = (err, fallback) => err.response?.data?.message || fallback;
-export const dateTime = value => value ? new Date(value).toLocaleString() : "—";
+export const dateTime = value => value ? new Date(value).toLocaleString("en-US", { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "—";
 
-export function Layout({ title, children, action, eyebrow = "INVOICING", subtitle }) {
-  return <div className="flex min-h-screen bg-surface"><HRSidebar /><main className="invoice-workspace lg:ml-64 flex-1 min-w-0 p-4 lg:p-8 mt-14 lg:mt-0">
-    <div className="invoice-container"><header className="invoice-page-header"><div><p className="invoice-eyebrow">{eyebrow}</p><h1>{title}</h1>{subtitle && <p className="invoice-subtitle">{subtitle}</p>}</div>{action}</header>{children}</div>
-  </main></div>;
-}
-export function Alert({ error }) {
-  return error ? <div role="alert" className="p-3 mb-4 bg-error-container text-error rounded-lg">{error}</div> : null;
-}
-export function Field({ label, children }) {
-  return <label className="block text-label-lg space-y-1"><span>{label}</span>{children}</label>;
-}
-export function InvoiceContent({ invoice }) {
+const Label = ({ children }) => <p className="text-caption font-semibold text-muted">{children}</p>;
+const ITEM_HEADS = [["Description"], ["Service date"], ["Quantity", 1], ["Rate", 1], ["Amount", 1]];
+
+/** The invoice as the customer sees it. Also what prints. */
+export function InvoiceContent({ invoice, showStatus = true }) {
   const subtotal = invoice.items.reduce((sum, item) => sum + Number(item.amountCents), 0);
   const adjustment = Number(invoice.adjustmentCents || 0);
-  return <div className="invoice-document">
-    <div className="invoice-document-header"><div><p className="invoice-eyebrow">BILLING DOCUMENT</p><h2>{invoice.company?.name || "Invoice"}</h2>
-      {invoice.company && <p className="whitespace-pre-line text-slate-500">{[invoice.company.address, invoice.company.phone, invoice.company.email].filter(Boolean).join("\n")}</p>}</div>
-      <div className="invoice-document-number"><span>INVOICE</span><strong>#{invoice.number}</strong><small>{invoice.status}</small></div></div>
-    <div className="invoice-document-meta"><div><span className="invoice-eyebrow">BILL TO</span><p className="whitespace-pre-line"><strong>{invoice.customer.name}</strong><br />{[invoice.customer.address, invoice.customer.email].filter(Boolean).join("\n")}</p></div>
-      <div><p><span>Invoice date</span><strong>{invoice.invoiceDate}</strong></p><p><span>Due date</span><strong>{invoice.dueDate}</strong></p>
-        {invoice.paymentTerms && <p><span>Payment terms</span><strong>{invoice.paymentTerms}</strong></p>}{invoice.orderNumber && <p><span>Order number</span><strong>{invoice.orderNumber}</strong></p>}</div></div>
-    {invoice.subject && <div className="invoice-document-subject"><span className="invoice-eyebrow">SUBJECT</span><p>{invoice.subject}</p></div>}
-    <div className="overflow-x-auto"><table className="invoice-table invoice-document-table"><thead><tr><th>DESCRIPTION</th><th>SERVICE DATE</th><th>QTY</th><th>RATE</th><th className="text-right">AMOUNT</th></tr></thead>
-      <tbody>{invoice.items.map((item, index) => <tr key={index}><td className="whitespace-pre-wrap">{item.description}</td><td>{item.serviceDate || "—"}</td><td>{item.quantity ?? 1}</td><td>{money(item.rateCents ?? item.amountCents)}</td><td className="text-right font-semibold">{money(item.amountCents)}</td></tr>)}</tbody></table></div>
-    <div className="invoice-document-totals"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{adjustment !== 0 && <div><span>Adjustment</span><strong>{money(adjustment)}</strong></div>}
-      <div className="invoice-document-total"><span>Total (USD)</span><strong>{money(invoice.totalCents)}</strong></div></div>
-    <div className="invoice-document-notes">
-      {invoice.paymentInstructions && <div><strong>Payment instructions</strong><p className="whitespace-pre-wrap">{invoice.paymentInstructions}</p></div>}
-      {invoice.notes && <div><strong>Customer notes</strong><p className="whitespace-pre-wrap">{invoice.notes}</p></div>}
-      {invoice.termsConditions && <div><strong>Terms & conditions</strong><p className="whitespace-pre-wrap">{invoice.termsConditions}</p></div>}
-    </div>
-  </div>;
+  const facts = [["Invoice date", shortDay(invoice.invoiceDate)], ["Due date", shortDay(invoice.dueDate)], ["Payment terms", invoice.paymentTerms], ["Order number", invoice.orderNumber]].filter(([, v]) => v);
+  const notes = [["Payment instructions", invoice.paymentInstructions], ["Notes", invoice.notes], ["Terms and conditions", invoice.termsConditions]].filter(([, v]) => v);
+  return (
+    <article className="rounded-xl border border-line bg-white p-5 shadow-panel sm:p-10 print:border-0 print:p-0 print:shadow-none">
+      <header className="flex flex-col gap-5 border-b border-line pb-6 sm:flex-row sm:justify-between">
+        <div><h2 className="text-title-sm">{invoice.company?.name || "Invoice"}</h2>
+          {invoice.company && <p className="mt-1 whitespace-pre-line text-sm text-muted">{[invoice.company.address, invoice.company.phone, invoice.company.email].filter(Boolean).join("\n")}</p>}</div>
+        <div className="sm:text-right"><Label>Invoice</Label><p className="font-heading text-title-sm tabular-nums">#{invoice.number}</p>{showStatus && <StatusBadge status={invoice.status} className="mt-1" />}</div>
+      </header>
+      <div className="grid gap-6 py-6 sm:grid-cols-2">
+        <div><Label>Bill to</Label><p className="mt-1 font-semibold">{invoice.customer.name}</p><p className="whitespace-pre-line text-sm text-muted [overflow-wrap:anywhere]">{[invoice.customer.address, invoice.customer.email].filter(Boolean).join("\n")}</p></div>
+        <dl className="space-y-1.5 text-sm">{facts.map(([k, v]) => <div key={k} className="flex justify-between gap-4"><dt className="text-muted">{k}</dt><dd className="text-right font-medium tabular-nums">{v}</dd></div>)}</dl>
+      </div>
+      {invoice.subject && <div className="pb-6"><Label>Subject</Label><p className="mt-1">{invoice.subject}</p></div>}
+      <table className="data-table" role="table">
+        <caption className="sr-only">Services and charges</caption>
+        <thead role="rowgroup"><tr role="row">{ITEM_HEADS.map(([h, right]) => <th key={h} role="columnheader" scope="col" className={right ? "cell-right" : ""}>{h}</th>)}</tr></thead>
+        <tbody role="rowgroup">{invoice.items.map((item, i) => (
+          <tr key={i} role="row">
+            <td role="cell" data-primary="true" className="whitespace-pre-wrap font-medium">{item.description}</td>
+            <td role="cell" data-label="Service date" className="whitespace-nowrap">{shortDay(item.serviceDate) || "—"}</td>
+            <td role="cell" data-label="Quantity" className="tabular-nums cell-right">{item.quantity ?? 1}</td>
+            <td role="cell" data-label="Rate" className="tabular-nums cell-right">{money(item.rateCents ?? item.amountCents)}</td>
+            <td role="cell" data-label="Amount" className="font-semibold tabular-nums cell-right">{money(item.amountCents)}</td>
+          </tr>))}</tbody>
+      </table>
+      <dl className="ml-auto mt-5 max-w-xs space-y-2 text-sm tabular-nums">
+        <div className="flex justify-between"><dt className="text-muted">Subtotal</dt><dd>{money(subtotal)}</dd></div>
+        {adjustment !== 0 && <div className="flex justify-between"><dt className="text-muted">Adjustment</dt><dd>{money(adjustment)}</dd></div>}
+        <div className="flex items-baseline justify-between border-t border-line pt-3"><dt className="text-body font-semibold">Total (USD)</dt><dd className="font-heading text-title-sm">{money(invoice.totalCents)}</dd></div>
+      </dl>
+      {notes.length > 0 && <div className="mt-8 space-y-5 border-t border-line pt-6">{notes.map(([k, v]) => <div key={k}><Label>{k}</Label><p className="mt-1 whitespace-pre-wrap text-sm">{v}</p></div>)}</div>}
+    </article>
+  );
 }

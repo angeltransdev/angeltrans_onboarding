@@ -1,73 +1,96 @@
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { UsersRound, UserRoundCheck, UserRoundPlus, UserRoundMinus, Clock3, Search, Plus, ArrowRight } from "lucide-react";
-import { HRSidebar } from "../../components/layout/HRSidebar";
+import { CheckCircle2, ChevronRight, UserPlus } from "lucide-react";
+import { Button } from "../../components/ui/Button";
+import { Badge, Meter, PageHeader, Panel } from "../../components/ui/Display";
+import { EmptyState, ErrorState, Skeleton } from "../../components/ui/States";
+import { errorMessage, useRouteSuccessToast } from "../../components/ui/Toast";
+import { daysSince, toTime } from "../../utils/dates";
 import api from "../../services/api";
-import { useRouteSuccessToast } from "../../components/ui/Toast";
-import "./workspace-ui.css";
 
-const metrics = [
-  { key: "total", label: "Total employees", icon: UsersRound, note: "All employee records" },
-  { key: "onboarding", label: "Onboarding", icon: UserRoundPlus, note: "In progress" },
-  { key: "active", label: "Active", icon: UserRoundCheck, note: "Active employees" },
-  { key: "termPending", label: "Pending termination", icon: Clock3, note: "Awaiting completion" },
-  { key: "terminated", label: "Terminated", icon: UserRoundMinus, note: "Former employees" },
-];
+const METRICS = [["total", "All employees", ""], ["onboarding", "Onboarding", "Onboarding"], ["active", "Active", "Active"], ["termPending", "Termination pending", "Termination Pending"], ["terminated", "Terminated", "Terminated"]];
+const STALLED_DAYS = 7;
 
-const badgeClass = status => ({
-  Active: "admin-status-active", Onboarding: "admin-status-onboarding",
-  "Termination Pending": "admin-status-onboarding", Terminated: "admin-status-terminated",
-}[status] || "");
+/** What HR should act on, most urgent first. */
+function attention(employees, due) {
+  const items = [];
+  due.filter(d => d.daysUntilDue < 0).forEach(d => items.push({ key: `a${d.id}`, to: "/hr/assets", title: `${d.assetName}: ${d.title}`, tone: "danger", badge: `${-d.daysUntilDue} ${d.daysUntilDue === -1 ? "day" : "days"} overdue` }));
+  employees.forEach(e => {
+    const to = `/hr/employees/${e.id}`;
+    if (e.status === "Termination Pending") items.push({ key: `t${e.id}`, to, title: e.name, detail: "Separation documents not signed yet", tone: "warning", badge: "Termination pending" });
+    if (e.status !== "Onboarding") return;
+    if (!e.jobTitle) items.push({ key: `j${e.id}`, to: `${to}?tab=info`, title: e.name, detail: "Their packet can't be created until you add job details", tone: "warning", badge: "Details missing" });
+    const idle = daysSince(toTime(e.lastActivity) ? e.lastActivity : e.dateSent);
+    if (idle >= STALLED_DAYS) items.push({ key: `s${e.id}`, to, title: e.name, detail: `${e.completedSections} of ${e.totalSections} sections signed`, tone: "warning", badge: `No activity for ${idle} days` });
+  });
+  due.filter(d => d.daysUntilDue >= 0).forEach(d => items.push({ key: `a${d.id}`, to: "/hr/assets", title: `${d.assetName}: ${d.title}`, tone: "neutral", badge: d.daysUntilDue === 0 ? "Due today" : `Due in ${d.daysUntilDue} ${d.daysUntilDue === 1 ? "day" : "days"}` }));
+  return items;
+}
 
 export default function HRDashboard() {
-  const [stats, setStats] = useState(null);
-  const [employees, setEmployees] = useState([]);
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("All Status");
-  useRouteSuccessToast();
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
   const [error, setError] = useState("");
+  useRouteSuccessToast();
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([api.get("/hr/stats"), api.get("/hr/employees")])
-      .then(([statsRes, empRes]) => { if (active) { setStats(statsRes.data); setEmployees(empRes.data); } })
-      .catch(() => { if (active) setError("Could not load employee information. Please refresh the page."); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+  const load = useCallback(() => {
+    setData(null); setError("");
+    Promise.all([api.get("/hr/stats"), api.get("/hr/employees"), api.get("/assets/due").catch(() => ({ data: [] }))])
+      .then(([stats, employees, due]) => setData({ stats: stats.data, employees: employees.data, due: due.data }))
+      .catch(async err => setError(await errorMessage(err, "The dashboard could not be loaded.")));
   }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const filtered = employees.filter(e => {
-    const query = search.trim().toLowerCase();
-    return (e.name.toLowerCase().includes(query) || e.email.toLowerCase().includes(query)) &&
-      (filter === "All Status" || e.status === filter);
-  });
-
-  return <div className="flex min-h-screen"><HRSidebar />
-    <main className="admin-workspace lg:ml-64 flex-1 min-w-0 p-4 lg:p-8 mt-14 lg:mt-0"><div className="admin-page">
-      <header className="admin-page-head"><div><p className="admin-kicker">OVERVIEW</p><h1>HR Dashboard</h1><p>Your people, onboarding, and employee activity at a glance.</p></div>
-        <Link to="/hr/send-onboarding" className="admin-button admin-button-primary"><Plus size={17} /> New employee</Link></header>
-      {error && <div role="alert" className="admin-alert">{error}</div>}
-      <section className="admin-metrics" aria-label="Employee overview">{metrics.map(({ key, label, icon: Icon, note }) =>
-        <div className="admin-metric" key={key}><div className="admin-metric-top"><span>{label}</span><span className="admin-metric-icon"><Icon size={18} strokeWidth={1.8} /></span></div>
-          <strong className="admin-metric-value">{loading ? "—" : stats ? stats[key] : "—"}</strong><span className="admin-metric-note">{note}</span></div>)}</section>
-      <section className="admin-panel" aria-labelledby="employee-directory-heading">
-        <div className="admin-panel-head"><div><h2 id="employee-directory-heading">Employee directory</h2><p>View and manage your employee records.</p></div>
-          {!loading && !error && <span className="admin-count">{filtered.length} {filtered.length === 1 ? "employee" : "employees"}</span>}</div>
-        <div className="admin-filters"><div className="admin-search"><Search size={17} /><input className="admin-input" aria-label="Search employees" placeholder="Search by name or email" value={search} onChange={e => setSearch(e.target.value)} /></div>
-          <select className="admin-input admin-filter-select" aria-label="Filter by status" value={filter} onChange={e => setFilter(e.target.value)}>
-            {["All Status", "Onboarding", "Active", "Termination Pending", "Terminated"].map(s => <option key={s}>{s}</option>)}</select></div>
-        {loading ? <p className="admin-empty">Loading employees...</p> : error ? <p className="admin-empty">Employee information is unavailable.</p> : filtered.length === 0 ? <p className="admin-empty">No employees found. Try a different search or filter.</p> :
-          <><div className="admin-employee-cards">{filtered.map(emp => <Link className="admin-employee-card" to={`/hr/employees/${emp.id}`} key={emp.id}>
-            <div className="admin-person"><span className="admin-avatar">{emp.name.charAt(0)}</span><div><strong>{emp.name}</strong><small>{emp.email}</small></div></div>
-            <div className="admin-employee-card-meta"><span className={`admin-status ${badgeClass(emp.status)}`}>{emp.status}</span><span>{emp.completedSections}/{emp.totalSections} sections</span><ArrowRight size={16} /></div>
-          </Link>)}</div><div className="admin-table-wrap admin-employee-table"><table className="admin-table"><thead><tr><th>EMPLOYEE</th><th>EMAIL</th><th>STATUS</th><th>PROGRESS</th><th>DATE SENT</th><th>LAST ACTIVITY</th><th>ACTION</th></tr></thead>
-            <tbody>{filtered.map(emp => <tr key={emp.id}><td><div className="admin-person"><span className="admin-avatar">{emp.name.charAt(0)}</span><strong>{emp.name}</strong></div></td>
-              <td>{emp.email}</td><td><span className={`admin-status ${badgeClass(emp.status)}`}>{emp.status}</span></td>
-              <td><div className="admin-progress"><div className="admin-progress-track"><span style={{ width: `${emp.progress}%` }} /></div><span>{emp.completedSections}/{emp.totalSections}</span></div></td>
-              <td>{emp.dateSent}</td><td>{emp.lastActivity}</td><td><Link className="admin-link" to={`/hr/employees/${emp.id}`} aria-label={`View ${emp.name}`} >View <ArrowRight size={14} /></Link></td>
-            </tr>)}</tbody></table></div></>}
-      </section>
-    </div></main>
-  </div>;
+  const items = data ? attention(data.employees, data.due) : [];
+  const onboarding = data ? data.employees.filter(e => e.status === "Onboarding") : [];
+  return (
+    <>
+      <PageHeader title="Dashboard" actions={<Button to="/hr/send-onboarding" icon={UserPlus}>Send onboarding</Button>} />
+      {error ? <Panel><ErrorState message={error} onRetry={load} /></Panel> : (
+        <div className="space-y-6">
+          <Panel className="overflow-hidden" flush>
+            <ul className="grid grid-cols-2 gap-px bg-line sm:grid-cols-5">
+              {METRICS.map(([key, label, status], i) => (
+                <li key={key} className={`bg-white ${i === 0 ? "col-span-2 sm:col-span-1" : ""}`}>
+                  <Link to={status ? `/hr/employees?status=${encodeURIComponent(status)}` : "/hr/employees"} className="block h-full px-4 py-4 outline-offset-[-2px] hover:bg-subtle/70 sm:px-5">
+                    <span className="block text-sm text-muted">{label}</span>
+                    <span className="mt-1 block font-heading text-title tabular-nums">{data ? data.stats[key] : "–"}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Panel>
+          <div className="grid items-start gap-6 xl:grid-cols-2">
+            <Panel title="Needs attention" flush className="overflow-hidden">
+              {!data ? <Skeleton rows={4} /> : items.length === 0 ? <EmptyState icon={CheckCircle2} title="Nothing needs you right now" message="Stalled onboarding, missing details and asset due dates will show up here." /> : (
+                <ul className="divide-y divide-line">
+                  {items.map(it => (
+                    <li key={it.key}><Link to={it.to} className="group flex min-h-[3.5rem] items-center gap-3 px-4 py-2.5 outline-offset-[-2px] hover:bg-subtle/70 sm:px-5">
+                      <span className="min-w-0 flex-1 sm:flex sm:items-center sm:justify-between sm:gap-4">
+                        <span className="block min-w-0"><span className="block font-medium [overflow-wrap:anywhere]">{it.title}</span>{it.detail && <span className="block text-sm text-muted">{it.detail}</span>}</span>
+                        <Badge tone={it.tone} className="mt-1.5 sm:mt-0">{it.badge}</Badge>
+                      </span>
+                      <ChevronRight size={18} className="shrink-0 text-field group-hover:text-fg" aria-hidden="true" />
+                    </Link></li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+            <Panel title="Onboarding in progress" flush className="overflow-hidden">
+              {!data ? <Skeleton rows={4} /> : onboarding.length === 0 ? <EmptyState icon={UserPlus} title="No one is onboarding" message="Send an onboarding packet and you can follow their progress here." /> : (
+                <ul className="divide-y divide-line">
+                  {onboarding.map(e => (
+                    <li key={e.id}><Link to={`/hr/employees/${e.id}`} className="block px-4 py-3 outline-offset-[-2px] hover:bg-subtle/70 sm:px-5">
+                      <span className="flex items-baseline justify-between gap-3"><span className="min-w-0 truncate font-medium">{e.name}</span><span className="shrink-0 text-sm tabular-nums text-muted">{e.completedSections} of {e.totalSections}</span></span>
+                      <span className="mt-2 block"><Meter value={e.progress} label={`${e.name}, onboarding progress`} /></span>
+                      <span className="mt-1.5 block text-caption text-muted">{e.jobTitle || "No job title"}, sent {e.dateSent}</span>
+                    </Link></li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
